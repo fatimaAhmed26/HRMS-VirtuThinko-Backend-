@@ -553,6 +553,7 @@ model SignatureRequest {
   signerName          String?   @map("signer_name") @db.VarChar(150)
   signerIp            String?   @map("signer_ip") @db.VarChar(45)
   signatureStoredName String?   @map("signature_stored_name") @db.VarChar(100)
+  signatureBox        Json?     @map("signature_box")                 // where the signature and date go on the PDF (contracts)
 
   employee Employee @relation(fields: [employeeId], references: [id])
 

@@ -165,7 +165,7 @@ async function buildPdf(c: ContractRow) {
   ]);
   // contracts created before the terms were stored fall back to the standard terms
   const stored = (c.terms ?? {}) as unknown as Partial<ContractTerms>;
-  const buffer = await contractPdf({
+  const { buffer, signatureSpot } = await contractPdf({
     contract: c,
     terms: { employingEntity: company.name, probationMonths: 3, noticeDays: 30, annualLeaveDays: 30, items: [], ...stored },
     employee: emp,
@@ -173,7 +173,7 @@ async function buildPdf(c: ContractRow) {
     signatory: { name: settings.ceoName, title: settings.ceoTitle },
   });
   const safeName = `${c.contractNumber ?? `CT-${c.id}`}-${c.employee.lastName}`.replace(/[^\w.-]+/g, '_');
-  return { buffer, fileName: `${safeName}.pdf` };
+  return { buffer, fileName: `${safeName}.pdf`, signatureSpot };
 }
 
 export async function pdf(id: number) {
@@ -190,7 +190,7 @@ export async function sendForSignature(id: number, user: AuthUser, ip: string | 
   if (c.signatureRequest?.status === 'sent') throw new HttpError(400, 'This contract is already waiting for the employee to sign');
   if (c.signatureRequest?.status === 'signed') throw new HttpError(400, 'This contract is already signed');
 
-  const { buffer, fileName } = await buildPdf(c);
+  const { buffer, fileName, signatureSpot } = await buildPdf(c);
   const updated = await prisma.$transaction(async (tx) => {
     const request = await createDocumentRequest(tx, {
       employeeId: c.employeeId,
@@ -199,6 +199,7 @@ export async function sendForSignature(id: number, user: AuthUser, ip: string | 
       pdf: buffer,
       fileName,
       createdByUserId: user.id,
+      signatureSpot,
     });
     await tx.contract.update({ where: { id }, data: { signatureRequestId: request.id } });
     await logAudit({ actorUserId: user.id, action: 'contract.send', entity: 'Contract', entityId: id, changes: { request: request.id }, ip }, tx);

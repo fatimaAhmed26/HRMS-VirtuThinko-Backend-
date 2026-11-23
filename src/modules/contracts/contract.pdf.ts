@@ -5,6 +5,7 @@ import { pdfToBuffer } from '../../utils/pdf';
 import { FONT, FONT_BOLD, LETTER_LEFT, LETTER_RIGHT, letterDate, useLetterhead } from '../../utils/letterhead';
 import type { CompanyInfo } from '../../utils/settings';
 import type { ContractTerms, SalaryItem } from './contract.schema';
+import type { SignatureSpot } from '../signatures/signed-copy';
 
 const A4_WIDTH = 595.28;
 const WIDTH = LETTER_RIGHT - LETTER_LEFT;
@@ -45,7 +46,8 @@ function money(v: Prisma.Decimal | number | string, currency: string) {
   return `${currency} ${int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac ? `.${frac}` : ''}`;
 }
 
-export function contractPdf(input: ContractPdfInput): Promise<Buffer> {
+// Returns the PDF and the place where the employee's signature and date go (used when the signed copy is built)
+export async function contractPdf(input: ContractPdfInput): Promise<{ buffer: Buffer; signatureSpot: SignatureSpot }> {
   const { contract: c, terms, employee: e, company, signatory } = input;
   const cur = c.currency;
   const items: SalaryItem[] = terms.items ?? [];
@@ -92,8 +94,11 @@ export function contractPdf(input: ContractPdfInput): Promise<Buffer> {
     { label: 'Social insurance (SIO), employee share', type: 'Deduction', paid: 'Monthly', amount: 'As per payroll rules' },
   ];
 
-  return pdfToBuffer((doc) => {
+  let signatureSpot: SignatureSpot | null = null;
+  let pageIndex = 0;
+  const buffer = await pdfToBuffer((doc) => {
     useLetterhead(doc); // red header band and footer on every page
+    doc.on('pageAdded', () => { pageIndex += 1; });
 
     // ── helpers: page room, paragraphs, table rows ──
     const ensureRoom = (h: number) => { if (doc.y + h > doc.page.height - BOTTOM) doc.addPage(); };
@@ -164,11 +169,18 @@ export function contractPdf(input: ContractPdfInput): Promise<Buffer> {
     doc.text(`Title: ${signatory.title}`, LETTER_LEFT, doc.y + 2, { width: colW });
     doc.text('Signature: ______________________', LETTER_LEFT, doc.y + 18, { width: colW });
     doc.font(FONT_BOLD).fontSize(9.5).text('The Employee', LETTER_LEFT + WIDTH / 2 + 10, sigY, { width: colW });
-    doc.font(FONT).fontSize(9.5).text(`Name: ${employeeName}`, LETTER_LEFT + WIDTH / 2 + 10, doc.y + 4, { width: colW });
-    doc.text('Signature: ______________________', LETTER_LEFT + WIDTH / 2 + 10, doc.y + 18, { width: colW });
-    doc.text('Date: ______________________', LETTER_LEFT + WIDTH / 2 + 10, doc.y + 6, { width: colW });
+    const empX = LETTER_LEFT + WIDTH / 2 + 10;
+    doc.font(FONT).fontSize(9.5).text(`Name: ${employeeName}`, empX, doc.y + 4, { width: colW });
+    const sigLineY = doc.y + 18;
+    doc.text('Signature: ______________________', empX, sigLineY, { width: colW });
+    const dateLineY = doc.y + 6;
+    doc.text('Date: ______________________', empX, dateLineY, { width: colW });
+    // where the employee's drawn signature and the signing date go on the signed copy
+    signatureSpot = { page: pageIndex, x: empX + 52, y: sigLineY - 12, width: 90, height: 27, dateX: empX + 28, dateY: dateLineY };
     doc.moveDown(2);
     doc.font(FONT).fontSize(8).fillColor('#6B7280').text('The Employee may also sign this contract electronically through the secure link sent by HR.', LETTER_LEFT, doc.y, { width: WIDTH, align: 'left' });
     doc.fillColor('#000000');
   }, { margins: { top: TOP, bottom: BOTTOM, left: LETTER_LEFT, right: A4_WIDTH - LETTER_RIGHT } });
+  if (!signatureSpot) throw new Error('The employee signature block was not drawn');
+  return { buffer, signatureSpot };
 }
