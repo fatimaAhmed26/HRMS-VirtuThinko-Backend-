@@ -1,5 +1,6 @@
 import { Request, Router } from 'express';
 import * as service from './request.service';
+import * as selfService from './self-service.service';
 import { commentSchema, completeSchema, createRequestSchema, issueLetterSchema, listQuerySchema, rejectSchema, updateTypeSchema } from './request.schema';
 import { authenticate, requirePermission } from '../../middleware/auth';
 import { asyncHandler } from '../../utils/asyncHandler';
@@ -32,6 +33,18 @@ router.post('/', requirePermission('request:create'), asyncHandler(async (req, r
   res.status(201).json(await service.create(parse(createRequestSchema, req.body), req.user!, ip(req)));
 }));
 router.get('/me', asyncHandler(async (req, res) => res.json(await service.mine(req.user!))));
+// employees download their own certificates and forms as PDF; they send the file to HR themselves
+router.get('/me/letters/:code', asyncHandler(async (req, res) => {
+  const q = parse(selfService.selfLetterQuerySchema, req.query);
+  const { pdf, fileName } = await selfService.ownLetter(String(req.params.code), req.user!, q, ip(req));
+  res.attachment(fileName);
+  res.send(pdf);
+}));
+router.get('/me/forms/:code', asyncHandler(async (req, res) => {
+  const { pdf, fileName } = await selfService.ownForm(String(req.params.code), req.user!, ip(req));
+  res.attachment(fileName);
+  res.send(pdf);
+}));
 router.post('/:id/cancel', asyncHandler(async (req, res) => res.json(await service.cancel(idParam(req), req.user!, ip(req)))));
 
 // HR

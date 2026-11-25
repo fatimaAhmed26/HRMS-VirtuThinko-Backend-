@@ -6,7 +6,7 @@ import { decrypt } from '../../utils/crypto';
 import type { AuthUser } from '../../types/express';
 import { calculatePayslip } from './payroll.calc';
 import { CURRENCY, D, periodRange, round } from './payroll.rules';
-import type { CreateItemInput, CreateItemTypeInput, ListItemsQuery, ListRunsQuery } from './payroll.schema';
+import type { CreateItemInput, CreateItemTypeInput, ListItemsQuery, ListRunsQuery, UpdateItemInput } from './payroll.schema';
 
 type Ip = string | null;
 
@@ -245,6 +245,38 @@ export async function createItem(input: CreateItemInput, user: AuthUser, ip: Ip)
   if (q.status) where.status = q.status;
   if (q.period) Object.assign(where, { fromPeriod: { lte: q.period }, OR: [{ recurring: true, toPeriod: null }, { toPeriod: { gte: q.period } }] });
   return prisma.payItem.findMany({ where, include: itemInclude, orderBy: { createdAt: 'desc' } });
+}
+
+// Edit a change before HR approves it. Approved changes are fixed: stop or delete them instead.
+export async function updateItem(id: number, input: UpdateItemInput, user: AuthUser, ip: Ip) {
+  const item = await prisma.payItem.findUnique({ where: { id } });
+  if (!item) throw new HttpError(404, 'Item not found');
+  if (item.status !== 'pending') throw new HttpError(400, `Only changes waiting for approval can be edited (this one is ${item.status})`);
+
+  const typeId = input.typeId ?? item.typeId;
+  if (typeId !== item.typeId) {
+    const type = await prisma.payItemType.findFirst({ where: { id: typeId, active: true } });
+    if (!type) throw new HttpError(400, 'Allowance/deduction type not found');
+  }
+  const recurring = input.recurring ?? item.recurring;
+  const fromPeriod = input.fromPeriod ?? item.fromPeriod;
+  // one-time changes cover only their month; recurring ones may be open-ended (toPeriod null)
+  const toPeriod = recurring ? (input.toPeriod === undefined ? item.toPeriod : input.toPeriod) : fromPeriod;
+  if (recurring && toPeriod && toPeriod < fromPeriod) throw new HttpError(400, 'The end month is before the start month');
+
+  const data = {
+    typeId,
+    amount: input.amount ?? item.amount,
+    recurring,
+    fromPeriod,
+    toPeriod,
+    reason: input.reason === undefined ? item.reason : input.reason,
+  };
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.payItem.update({ where: { id }, data, include: itemInclude });
+    await logAudit({ actorUserId: user.id, action: 'pay_item.update', entity: 'PayItem', entityId: id, changes: data, ip }, tx);
+    return updated;
+  });
 }
 
 export async function decideItem(id: number, decision: 'approved' | 'rejected', user: AuthUser, ip: Ip) {

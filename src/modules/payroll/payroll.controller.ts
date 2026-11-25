@@ -2,7 +2,7 @@ import { Request } from 'express';
 import * as service from './payroll.service';
 import { writePayslipPdf } from './payslip.pdf';
 import {
-  commentSchema, createItemSchema, createItemTypeSchema, createRunSchema, listItemsQuerySchema, listRunsQuerySchema, stopItemSchema,
+  commentSchema, createItemSchema, createItemTypeSchema, createRunSchema, listItemsQuerySchema, listRunsQuerySchema, stopItemSchema, updateItemSchema,
 } from './payroll.schema';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { parse } from '../../utils/validate';
@@ -97,6 +97,9 @@ export const createItem = asyncHandler(async (req, res) => {
   const input = parse(createItemSchema, req.body);
   await assertEmployee(req.user!, input.employeeId);
   res.status(201).json(await service.createItem(input, req.user!, ip(req)));
+});
+export const updateItem = asyncHandler(async (req, res) => {
+  res.json(await service.updateItem(idParam(req), parse(updateItemSchema, req.body), req.user!, ip(req)));
 });
 export const approveItem = asyncHandler(async (req, res) => res.json(await service.decideItem(idParam(req), 'approved', req.user!, ip(req))));
 export const rejectItem = asyncHandler(async (req, res) => res.json(await service.decideItem(idParam(req), 'rejected', req.user!, ip(req))));

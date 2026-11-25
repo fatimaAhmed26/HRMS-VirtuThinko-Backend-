@@ -6,7 +6,6 @@ import {
   changePasswordSchema,
   createUserSchema,
   listQuerySchema,
-  resetPasswordSchema,
   rolesSchema,
   statusSchema,
   updateUserSchema,
@@ -52,8 +51,7 @@ export const setStatus = asyncHandler(async (req, res) => {
 });
 
 export const resetPassword = asyncHandler(async (req, res) => {
-  const { password } = parse(resetPasswordSchema, req.body ?? {});
-  res.json(await service.resetPassword(idParam(req), password, actorFrom(req)));
+  res.json(await service.resetPassword(idParam(req), actorFrom(req)));
 });
 
 export const changeOwnPassword = asyncHandler(async (req, res) => {

@@ -2,6 +2,7 @@ import { CookieOptions, RequestHandler } from 'express';
 import { z } from 'zod';
 import * as authService from './auth.service';
 import prisma from '../../config/prisma';
+import { passwordSchema } from '../../utils/password';
 
 const loginSchema = z.object({
   identifier: z.string().trim().min(1), // username OR email
@@ -64,6 +65,25 @@ export const me: RequestHandler = async (req, res, next) => {
       select: { id: true, username: true, email: true, employeeId: true, lastLoginAt: true, mustChangePassword: true },
     });
     res.json({ ...user, roles: req.user!.roles, permissions: req.user!.permissions });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const setPasswordSchema = z.object({
+  token: z.string().min(20),
+  password: passwordSchema,
+});
+
+export const setPassword: RequestHandler = async (req, res, next) => {
+  try {
+    const parsed = setPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: parsed.error.issues[0]?.message ?? 'Invalid request' });
+      return;
+    }
+    await authService.setPassword(parsed.data.token, parsed.data.password);
+    res.json({ message: 'Password set. You can sign in now.' });
   } catch (err) {
     next(err);
   }

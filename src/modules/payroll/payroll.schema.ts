@@ -36,6 +36,17 @@ export const createItemSchema = z
   })
   .refine((v) => !v.toPeriod || v.toPeriod >= v.fromPeriod, { message: 'toPeriod must be after fromPeriod', path: ['toPeriod'] });
 
+// Edit a change that is still waiting for approval. toPeriod null = open-ended recurring.
+export const updateItemSchema = z.object({
+  typeId: z.number().int().positive().optional(),
+  amount: money.optional(),
+  recurring: z.boolean().optional(),
+  fromPeriod: periodSchema.optional(),
+  toPeriod: periodSchema.nullable().optional(),
+  reason: z.string().trim().max(255).nullable().optional(),
+});
+export type UpdateItemInput = z.infer<typeof updateItemSchema>;
+
 export const stopItemSchema = z.object({ toPeriod: periodSchema });
 
 export const listItemsQuerySchema = z.object({

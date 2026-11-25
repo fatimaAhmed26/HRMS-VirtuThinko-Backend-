@@ -20,6 +20,8 @@ model User {
   lastLoginAt  DateTime? @map("last_login_at")
   tokenVersion Int       @default(0) @map("token_version") // raised on logout / password change / deactivation -> old refresh tokens stop working
   mustChangePassword Boolean @default(false) @map("must_change_password") // true after a login is created or its password reset; cleared when the user sets their own
+  passwordSetTokenHash  String?   @map("password_set_token_hash") @db.VarChar(64) // hash of the single-use "set your password" link
+  passwordSetExpiresAt  DateTime? @map("password_set_expires_at")
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 

@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { decrypt, encrypt, mask } from '../../utils/crypto';
-import { hashPassword, generateTempPassword } from '../../utils/password';
+import { newPasswordSetup } from '../../utils/passwordSetup';
 import { sendMail } from '../../utils/mailer';
 import { CLIENT_URL } from '../../config/env';
 import { diff, logAudit } from '../../utils/audit';
@@ -182,18 +182,17 @@ export async function getById(id: number, canSeeBank: boolean, canSeeMedical = f
   return present(emp, canSeeBank, canSeeMedical);
 }
 
-function welcomeText(firstName: string, username: string, email: string, password: string) {
+function welcomeText(firstName: string, username: string, email: string, link: string) {
   return [
     `Hi ${firstName},`,
     '',
     'Your VirtuThinko HR portal account is ready.',
     '',
-    `Sign in at: ${CLIENT_URL}`,
-    `Username: ${username}`,
-    `Email: ${email} (you can also sign in with this)`,
-    `Temporary password: ${password}`,
+    'Choose your password with this link. It works once and expires in 48 hours:',
+    link,
     '',
-    'You will be asked to choose your own password the first time you sign in.',
+    `Then sign in at ${CLIENT_URL} with your username (${username}) or your email (${email}).`,
+    '',
     'If you did not expect this email, tell HR.',
   ].join('\n');
 }
@@ -202,7 +201,7 @@ function welcomeText(firstName: string, username: string, email: string, passwor
 // The welcome email is sent inside the transaction, so if it cannot be sent nothing is saved.
 async function createPortalLogin(
   tx: Prisma.TransactionClient,
-  p: { employee: { id: number; firstName: string; email: string }; code: string; passwordHash: string; tempPassword: string; actor: Actor }
+  p: { employee: { id: number; firstName: string; email: string }; code: string; setup: Awaited<ReturnType<typeof newPasswordSetup>>; actor: Actor }
 ) {
   const username = p.code.replace(/[^a-zA-Z0-9._-]/g, '-');
   if (username.length < 3) throw new HttpError(400, 'The employee code needs at least 3 letters or numbers to create a login');
@@ -215,7 +214,9 @@ async function createPortalLogin(
     data: {
       username,
       email: p.employee.email,
-      passwordHash: p.passwordHash,
+      passwordHash: p.setup.passwordHash,
+      passwordSetTokenHash: p.setup.tokenHash,
+      passwordSetExpiresAt: p.setup.expiresAt,
       mustChangePassword: true,
       employeeId: p.employee.id,
       roles: { create: { roleId: role.id } },
@@ -226,7 +227,7 @@ async function createPortalLogin(
   await sendMail({
     to: p.employee.email,
     subject: 'Your VirtuThinko HR portal login',
-    text: welcomeText(p.employee.firstName, username, p.employee.email, p.tempPassword),
+    text: welcomeText(p.employee.firstName, username, p.employee.email, `${CLIENT_URL}/set-password/${p.setup.token}`),
   });
 
   // the password itself is never written to the audit log
@@ -250,8 +251,7 @@ export async function create(input: CreateEmployeeInput, actor: Actor, options: 
   await checkReferences(input);
 
   const { columns, dependants, qualifications, previousEmployments } = toColumns(input);
-  const tempPassword = options.createLogin ? generateTempPassword() : null;
-  const passwordHash = tempPassword ? await hashPassword(tempPassword) : null;
+  const setup = options.createLogin ? await newPasswordSetup() : null;
   const created = await prisma.$transaction(async (tx) => {
     const employeeCode = input.employeeCode || (await nextEmployeeCode(tx));
     const emp = await tx.employee.create({
@@ -280,8 +280,8 @@ export async function create(input: CreateEmployeeInput, actor: Actor, options: 
       },
       tx
     );
-    if (tempPassword && passwordHash) {
-      await createPortalLogin(tx, { employee: emp, code: employeeCode, passwordHash, tempPassword, actor });
+    if (setup) {
+      await createPortalLogin(tx, { employee: emp, code: employeeCode, setup, actor });
     }
     return emp;
   }, { timeout: 30000 }); // the welcome email is sent inside, so allow the mail server time

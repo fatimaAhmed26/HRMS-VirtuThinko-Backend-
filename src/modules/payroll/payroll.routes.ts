@@ -71,6 +71,7 @@ router.post('/item-types', requirePermission('payroll:edit'), c.createItemType);
 // allowances & deductions per employee
 router.get('/items', requirePermission('payroll:view'), c.listItems);
 router.post('/items', requirePermission('payroll:create'), c.createItem);
+router.patch('/items/:id', requirePermission('payroll:edit'), c.updateItem);
 router.post('/items/:id/approve', requirePermission('payroll:approve'), c.approveItem);
 router.post('/items/:id/reject', requirePermission('payroll:approve'), c.rejectItem);
 router.patch('/items/:id/stop', requirePermission('payroll:edit'), c.stopItem);

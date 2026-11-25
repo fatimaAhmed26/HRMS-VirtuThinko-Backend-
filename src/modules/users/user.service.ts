@@ -2,7 +2,10 @@ import { Prisma } from '@prisma/client';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { diff, logAudit } from '../../utils/audit';
-import { generateTempPassword, hashPassword, verifyPassword } from '../../utils/password';
+import { hashPassword, verifyPassword } from '../../utils/password';
+import { newPasswordSetup } from '../../utils/passwordSetup';
+import { sendMail } from '../../utils/mailer';
+import { CLIENT_URL } from '../../config/env';
 import { revokeSessions } from '../auth/auth.service';
 import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from './user.schema';
 
@@ -12,6 +15,19 @@ export interface Actor {
 }
 
 const SUPER_ADMIN = 'Super Admin';
+
+function setupText(username: string, link: string) {
+  return [
+    'Your VirtuThinko HR portal account is ready.',
+    '',
+    'Choose your password with this link. It works once and expires in 48 hours:',
+    link,
+    '',
+    `Username: ${username}`,
+    '',
+    'If you did not expect this email, tell HR.',
+  ].join('\n');
+}
 
 // Never select passwordHash in anything we send back
 const userSelect = {
@@ -108,15 +124,16 @@ export async function create(input: CreateUserInput, actor: Actor) {
   const email = input.email ?? employee?.email;
   if (!email) throw new HttpError(400, 'Email is required when no employee is linked');
 
-  const tempPassword = input.password ? null : generateTempPassword();
-  const passwordHash = await hashPassword(input.password ?? tempPassword!);
+  const setup = await newPasswordSetup();
 
   const user = await prisma.$transaction(async (tx) => {
     const u = await tx.user.create({
       data: {
         username: input.username,
         email,
-        passwordHash,
+        passwordHash: setup.passwordHash,
+        passwordSetTokenHash: setup.tokenHash,
+        passwordSetExpiresAt: setup.expiresAt,
         mustChangePassword: true, // every new login chooses its own password first
         employeeId: employee?.id ?? null,
         entityScope: input.entityScope ?? 'ALL',
@@ -134,11 +151,12 @@ export async function create(input: CreateUserInput, actor: Actor) {
       },
       tx
     );
+    await sendMail({ to: u.email, subject: 'Set your VirtuThinko HR portal password', text: setupText(u.username, `${CLIENT_URL}/set-password/${setup.token}`) });
     return u;
   });
 
-  // The temporary password is returned ONCE so HR can give it to the employee
-  return { user: present(user), temporaryPassword: tempPassword };
+  // HR never sees the password: the user chooses it from the emailed link
+  return { user: present(user), message: `A link to set the password was emailed to ${user.email}` };
 }
 
 export async function update(id: number, input: UpdateUserInput, actor: Actor) {
@@ -213,19 +231,32 @@ export async function setStatus(id: number, status: 'active' | 'inactive', actor
   return present(user);
 }
 
-export async function resetPassword(id: number, password: string | undefined, actor: Actor) {
-  await findOrThrow(id);
-  const tempPassword = password ? null : generateTempPassword();
-  const passwordHash = await hashPassword(password ?? tempPassword!);
+// HR does not see or choose the password: the user gets a link by email and sets their own
+export async function resetPassword(id: number, actor: Actor) {
+  const user = await findOrThrow(id);
+  const setup = await newPasswordSetup();
 
   await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id }, data: { passwordHash, mustChangePassword: true } });
-    await revokeSessions(id, tx); // old sessions end; they sign in with the new password
+    await tx.user.update({
+      where: { id },
+      data: {
+        passwordHash: setup.passwordHash,
+        passwordSetTokenHash: setup.tokenHash,
+        passwordSetExpiresAt: setup.expiresAt,
+        mustChangePassword: true,
+      },
+    });
+    await revokeSessions(id, tx); // the old password stops working straight away
+    await sendMail({
+      to: user.email,
+      subject: 'Set a new password for your VirtuThinko HR portal',
+      text: setupText(user.username, `${CLIENT_URL}/set-password/${setup.token}`),
+    });
     // the password itself is never written to the audit log
     await logAudit({ actorUserId: actor.userId, action: 'user.password_reset', entity: 'User', entityId: id, ip: actor.ip }, tx);
   });
 
-  return { message: 'Password reset', temporaryPassword: tempPassword };
+  return { message: `A link to set a new password was emailed to ${user.email}` };
 }
 
 // Logged-in user changes their own password

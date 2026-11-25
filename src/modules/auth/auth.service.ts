@@ -3,6 +3,9 @@ import jwt, { SignOptions } from 'jsonwebtoken';
 import { Prisma } from '@prisma/client';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
+import { logAudit } from '../../utils/audit';
+import { hashPassword } from '../../utils/password';
+import { hashToken } from '../../utils/passwordSetup';
 
 const accessInclude = {
   roles: {
@@ -125,4 +128,22 @@ export async function sessionFor(userId: number) {
   if (!user || user.status !== 'active') throw new HttpError(401, 'Account inactive');
   const access = buildAccess(user);
   return { ...signTokens(user, access), user: publicUser(user, access) };
+}
+
+// The emailed link: the user chooses their own password (the link works once and expires)
+export async function setPassword(token: string, password: string) {
+  const user = await prisma.user.findFirst({ where: { passwordSetTokenHash: hashToken(token) } });
+  if (!user || !user.passwordSetExpiresAt || user.passwordSetExpiresAt < new Date()) {
+    throw new HttpError(400, 'This link is invalid or has expired. Ask HR to send a new one.');
+  }
+  if (user.status !== 'active') throw new HttpError(400, 'This account is not active. Ask HR.');
+
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await hashPassword(password), mustChangePassword: false, passwordSetTokenHash: null, passwordSetExpiresAt: null },
+    });
+    await revokeSessions(user.id, tx); // any old session ends
+    await logAudit({ actorUserId: user.id, action: 'user.password_set', entity: 'User', entityId: user.id, ip: null }, tx);
+  });
 }
