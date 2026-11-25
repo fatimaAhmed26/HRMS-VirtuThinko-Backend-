@@ -1,11 +1,15 @@
 import { Prisma } from '@prisma/client';
+import { PassThrough } from 'stream';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { logAudit } from '../../utils/audit';
 import { decrypt } from '../../utils/crypto';
+import { mailConfigured, sendMail } from '../../utils/mailer';
+import { getCompany } from '../../utils/settings';
 import type { AuthUser } from '../../types/express';
 import { calculatePayslip } from './payroll.calc';
-import { periodRange } from './payroll.rules';
+import { periodLabel, periodRange } from './payroll.rules';
+import { writePayslipPdf, type PayslipPdfData } from './payslip.pdf';
 import type { CreateItemInput, CreateItemTypeInput, ListItemsQuery, ListRunsQuery, UpdateItemInput } from './payroll.schema';
 
 type Ip = string | null;
@@ -29,12 +33,12 @@ async function computeLines(period: string, entity: string) {
   });
 
   const payslips: Prisma.PayslipUncheckedCreateInput[] = [];
-  const warnings: { employeeId: number; employee: string; message: string; skipped: boolean }[] = [];
+  const warnings: { employeeId: number; employee: string; message: string; skipped: boolean; tag?: string }[] = [];
   for (const e of employees) {
     const label = `${e.employeeCode} ${e.firstName} ${e.lastName}`;
     const r = await calculatePayslip(e.id, period);
     if (!r.ok) {
-      warnings.push({ employeeId: e.id, employee: label, message: r.reason, skipped: true });
+      warnings.push({ employeeId: e.id, employee: label, message: r.reason, skipped: true, tag: r.tag });
       continue;
     }
     payslips.push({ ...r.payslip, runId: 0 });
@@ -96,9 +100,9 @@ async function totalsFor(runIds: number[]) {
   }));
 }
 
-  export async function listRuns(q: ListRunsQuery = {}, entities: string[] = ['BH', 'SA']) {
-    const runs = await prisma.payrollRun.findMany({
-      where: { entity: q.entity ?? { in: entities }, period: q.period },
+export async function listRuns(q: ListRunsQuery = {}, entities: string[] = ['BH', 'SA']) {
+  const runs = await prisma.payrollRun.findMany({
+    where: { entity: q.entity ?? { in: entities }, period: q.period },
     orderBy: [{ period: 'desc' }, { entity: 'asc' }],
   });
   const totals = await totalsFor(runs.map((r) => r.id));
@@ -208,6 +212,122 @@ export async function getPayslip(id: number) {
   return slip;
 }
 
+// KSA invoice number, typed by HR while the run is still open (draft or under review)
+export async function updateInvoiceNumber(id: number, invoiceNumber: string | null, user: AuthUser, ip: Ip) {
+  const slip = await prisma.payslip.findUnique({
+    where: { id },
+    select: { id: true, invoiceNumber: true, run: { select: { status: true } } },
+  });
+  if (!slip) throw new HttpError(404, 'Payslip not found');
+  if (!['draft', 'under_review'].includes(slip.run.status)) {
+    throw new HttpError(400, 'Invoice numbers can be changed only before the payroll is approved');
+  }
+  const value = invoiceNumber?.trim() || null;
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.payslip.update({ where: { id }, data: { invoiceNumber: value }, select: { id: true, invoiceNumber: true } });
+    await logAudit({ actorUserId: user.id, action: 'payslip.invoice', entity: 'Payslip', entityId: id,
+      changes: { invoiceNumber: { from: slip.invoiceNumber, to: value } }, ip }, tx);
+    return updated;
+  });
+}
+
+// ───────────── emailing payslips ─────────────
+
+// The fields the payslip PDF needs (a payslip row with its run period)
+type SlipForPdf = {
+  employeeCode: string;
+  employeeName: string;
+  department: string | null;
+  jobTitle: string | null;
+  currency: string;
+  earnings: Prisma.JsonValue;
+  deductions: Prisma.JsonValue;
+  grossSalary: Prisma.Decimal;
+  totalDeductions: Prisma.Decimal;
+  netSalary: Prisma.Decimal;
+  run: { period: string };
+};
+
+export async function payslipPdfInput(slip: SlipForPdf): Promise<PayslipPdfData> {
+  return {
+    company: await getCompany(),
+    period: slip.run.period,
+    employeeCode: slip.employeeCode,
+    employeeName: slip.employeeName,
+    department: slip.department,
+    jobTitle: slip.jobTitle,
+    currency: slip.currency,
+    earnings: slip.earnings as unknown as PayslipPdfData['earnings'],
+    deductions: slip.deductions as unknown as PayslipPdfData['deductions'],
+    grossSalary: slip.grossSalary.toFixed(),
+    totalDeductions: slip.totalDeductions.toFixed(),
+    netSalary: slip.netSalary.toFixed(),
+    generatedAt: new Date(),
+  };
+}
+
+// the payslip PDF as a buffer, for an email attachment
+function payslipPdfBuffer(data: PayslipPdfData): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const out = new PassThrough();
+    out.on('data', (chunk: Buffer) => chunks.push(chunk));
+    out.on('end', () => resolve(Buffer.concat(chunks)));
+    out.on('error', reject);
+    writePayslipPdf(data, out);
+  });
+}
+
+// Emails one payslip (PDF attached) to the employee's work email. Only after the payroll is processed.
+async function mailPayslip(slipId: number): Promise<string> {
+  const slip = await prisma.payslip.findUnique({
+    where: { id: slipId },
+    include: {
+      run: { select: { period: true, status: true } },
+      employee: { select: { email: true, firstName: true } },
+    },
+  });
+  if (!slip) throw new HttpError(404, 'Payslip not found');
+  if (!['processed', 'paid'].includes(slip.run.status)) throw new HttpError(400, 'Payslips are emailed once the payroll is processed');
+
+  const pdf = await payslipPdfBuffer(await payslipPdfInput(slip));
+  const period = periodLabel(slip.run.period);
+  await sendMail({
+    to: slip.employee.email,
+    subject: `Your payslip for ${period}`,
+    text: `Dear ${slip.employee.firstName},\n\nYour payslip for ${period} is attached.\n\nHuman Resources`,
+    attachments: [{ filename: `payslip-${slip.run.period}-${slip.employeeCode}.pdf`, content: pdf, contentType: 'application/pdf' }],
+  });
+  return slip.employeeCode;
+}
+
+export async function emailPayslip(id: number, user: AuthUser, ip: Ip) {
+  const employeeCode = await mailPayslip(id);
+  await logAudit({ actorUserId: user.id, action: 'payslip.email', entity: 'Payslip', entityId: id, changes: { employeeCode }, ip });
+}
+
+// Emails every payslip in the run. One failure does not stop the others; the result lists who did not get theirs.
+export async function emailRunPayslips(runId: number, user: AuthUser, ip: Ip) {
+  const run = await findRun(runId);
+  if (!['processed', 'paid'].includes(run.status)) throw new HttpError(400, 'Payslips are emailed once the payroll is processed');
+  if (!mailConfigured()) throw new HttpError(500, 'Email is not configured (MAIL_HOST, MAIL_USER and MAIL_PASS in .env)');
+
+  const slips = await prisma.payslip.findMany({ where: { runId }, select: { id: true, employeeCode: true }, orderBy: { employeeCode: 'asc' } });
+  const failed: { employeeCode: string; message: string }[] = [];
+  let sent = 0;
+  for (const s of slips) {
+    try {
+      await mailPayslip(s.id);
+      sent++;
+    } catch (err) {
+      failed.push({ employeeCode: s.employeeCode, message: err instanceof HttpError ? err.message : 'The email could not be sent' });
+    }
+  }
+  await logAudit({ actorUserId: user.id, action: 'payroll.email_payslips', entity: 'PayrollRun', entityId: runId,
+    changes: { sent, failed: failed.map((f) => f.employeeCode) }, ip });
+  return { sent, failed };
+}
+
 // ───────────── allowance & deduction categories ─────────────
 
 export const listItemTypes = () => prisma.payItemType.findMany({ where: { active: true }, orderBy: [{ kind: 'asc' }, { id: 'asc' }] });
@@ -246,8 +366,9 @@ export async function createItem(input: CreateItemInput, user: AuthUser, ip: Ip)
   });
 }
 
-  export async function listItems(q: ListItemsQuery, scope: Prisma.EmployeeWhereInput = {}) {
-    const where: Prisma.PayItemWhereInput = { employee: scope };
+// Changes for one month (fromPeriod..toPeriod covers it) or all of them when no period is given
+export async function listItems(q: ListItemsQuery, scope: Prisma.EmployeeWhereInput = {}) {
+  const where: Prisma.PayItemWhereInput = { employee: scope };
   if (q.employeeId) where.employeeId = q.employeeId;
   if (q.status) where.status = q.status;
   if (q.period) Object.assign(where, { fromPeriod: { lte: q.period }, OR: [{ recurring: true, toPeriod: null }, { toPeriod: { gte: q.period } }] });

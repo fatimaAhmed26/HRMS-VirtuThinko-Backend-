@@ -7,11 +7,18 @@ export function mailConfigured(): boolean {
   return Boolean(process.env.MAIL_HOST && process.env.MAIL_USER && process.env.MAIL_PASS);
 }
 
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 export interface MailInput {
   to: string;
   subject: string;
   text: string;
   html?: string;
+  attachments?: MailAttachment[];
 }
 
 let transport: nodemailer.Transporter | null = null;
@@ -33,7 +40,14 @@ export async function sendMail(input: MailInput): Promise<void> {
   if (!mailConfigured()) throw new HttpError(500, 'Email is not configured (MAIL_HOST, MAIL_USER and MAIL_PASS in .env)');
   const from = process.env.MAIL_FROM || process.env.MAIL_USER;
   try {
-    await getTransport().sendMail({ from, to: input.to, subject: input.subject, text: input.text, html: input.html });
+    await getTransport().sendMail({
+      from,
+      to: input.to,
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+      attachments: input.attachments,
+    });
   } catch (err) {
     // the error text is logged on the server only; the person gets a short message
     console.error('Email failed:', err);

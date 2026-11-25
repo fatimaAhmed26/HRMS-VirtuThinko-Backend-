@@ -17,6 +17,11 @@ export const listRunsQuerySchema = z.object({
 
 export const commentSchema = z.object({ comment: z.string().trim().max(500).optional() });
 
+// KSA invoice number on a payslip; empty clears it
+export const updatePayslipSchema = z.object({
+  invoiceNumber: z.string().trim().max(40).nullable().optional(),
+});
+
 export const createItemTypeSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{2,30}$/, 'Use letters, numbers and _'),
   name: z.string().trim().min(1).max(100),

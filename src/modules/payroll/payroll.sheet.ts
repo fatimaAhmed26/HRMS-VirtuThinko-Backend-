@@ -1,10 +1,11 @@
-// Payroll sheet for one run, laid out like the Bahrain payroll sheet:
-// employee details, salary & allowances, additions, gross, deductions, net.
-// Columns are filled from the payslip lines by code (see EARNING_COLUMN and deductionColumn).
+// Payroll sheet for one run, laid out like the payroll sheets in the design:
+// employee details, salary & allowances, additions, gross, deductions, net, then payment details.
+// Amount columns are filled from the payslip lines by code (see EARNING_COLUMN and deductionColumn).
 import ExcelJS from 'exceljs';
 import { Prisma } from '@prisma/client';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
+import { decrypt } from '../../utils/crypto';
 import { getCompany } from '../../utils/settings';
 import { CURRENCY, D, periodLabel, prorationFactor, round } from './payroll.rules';
 
@@ -51,6 +52,18 @@ function deductionColumn(code: string) {
   return 'otherDeductions';
 }
 
+// payment status shown on the KSA sheet, from the run's status
+const PAYMENT_STATUS: Record<string, string> = {
+  draft: 'Not sent',
+  under_review: 'Not sent',
+  approved: 'Ready for bank',
+  processed: 'Sent to bank',
+  paid: 'Paid',
+};
+
+const ddmmyyyy = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+const contractStatus = (endDate: Date | null) => (endDate ? `Ends ${ddmmyyyy(endDate)}` : 'Open-ended');
+
 interface Line { code: string; name: string; amount: string; source: string }
 
 export async function runSheet(id: number) {
@@ -61,9 +74,14 @@ export async function runSheet(id: number) {
   const payslips = await prisma.payslip.findMany({ where: { runId: id }, orderBy: { employeeCode: 'asc' } });
   const employees = await prisma.employee.findMany({
     where: { id: { in: payslips.map((p) => p.employeeId) } },
-    select: { id: true, hireDate: true, clientCompany: { select: { name: true } } },
+    select: { id: true, hireDate: true, bankName: true, bankAccountNumber: true, clientCompany: { select: { name: true } } },
   });
   const byId = new Map(employees.map((e) => [e.id, e]));
+  const contracts = await prisma.contract.findMany({
+    where: { id: { in: payslips.map((p) => p.contractId) } },
+    select: { id: true, endDate: true },
+  });
+  const contractEnd = new Map(contracts.map((c) => [c.id, c.endDate]));
 
   const decimals = CURRENCY[run.entity]?.decimals ?? 2;
   const format = (v: Prisma.Decimal) => round(v, run.entity).toFixed(decimals);
@@ -84,12 +102,20 @@ export async function runSheet(id: number) {
 
     return {
       no: i + 1,
+      payslipId: p.id,
+      employeeId: p.employeeId,
       employeeCode: p.employeeCode,
       employeeName: p.employeeName,
       workingDays: Math.round(prorationFactor(emp?.hireDate ?? null, run.period).times(30).toNumber()),
       client: emp?.clientCompany?.name ?? 'VirtuThinko (Internal)',
       jobTitle: p.jobTitle ?? '-',
       amounts: Object.fromEntries(SHEET_COLUMNS.map((c) => [c.key, format(amounts[c.key])])),
+      // payment details (Bahrain: bank and contract; KSA: IBAN, invoice number and payment status)
+      paymentMethod: emp?.bankName ?? null,
+      iban: emp?.bankAccountNumber ? decrypt(emp.bankAccountNumber) : null,
+      invoiceNumber: p.invoiceNumber,
+      paymentStatus: PAYMENT_STATUS[run.status] ?? run.status,
+      contractStatus: contractStatus(contractEnd.get(p.contractId) ?? null),
     };
   });
 

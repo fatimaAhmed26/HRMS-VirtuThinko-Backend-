@@ -14,11 +14,26 @@ export interface LineItem {
   rate?: number;
 }
 
+// When an employee is left out of a run, `tag` says why (shown on the run as "Not in this run")
 export type CalcResult =
   | { ok: true; payslip: Omit<Prisma.PayslipUncheckedCreateInput, 'runId'>; warnings: string[] }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; tag: string };
 
 const sum = (items: LineItem[]) => items.reduce((s, i) => s.plus(i.amount), D(0));
+
+// Why there is no contract covering the period: a contract still waiting for signature, one that has ended, or none
+async function noContractTag(employeeId: number, start: Date): Promise<string> {
+  const awaitingSignature = await prisma.contract.findFirst({
+    where: { employeeId, signatureRequest: { is: { status: 'sent' } } },
+    select: { id: true },
+  });
+  if (awaitingSignature) return 'Draft contract';
+  const ended = await prisma.contract.findFirst({
+    where: { employeeId, OR: [{ endDate: { lt: start } }, { status: { in: ['expired', 'terminated'] } }] },
+    select: { id: true },
+  });
+  return ended ? 'Ended' : 'No contract';
+}
 
 export async function calculatePayslip(employeeId: number, period: string): Promise<CalcResult> {
   const { start, end } = periodRange(period);
@@ -31,17 +46,19 @@ export async function calculatePayslip(employeeId: number, period: string): Prom
       isNational: true, siNewScheme: true, hireDate: true, employmentType: true, department: { select: { name: true } },
     },
   });
-  if (!emp) return { ok: false, reason: 'Employee not found' };
+  if (!emp) return { ok: false, reason: 'Employee not found', tag: 'Not found' };
 
   // salary comes from the single active contract (BR-4.10)
   const contract = await prisma.contract.findFirst({
     where: { employeeId, status: 'active', startDate: { lte: end }, OR: [{ endDate: null }, { endDate: { gte: start } }] },
     orderBy: { startDate: 'desc' },
   });
-  if (!contract) return { ok: false, reason: 'No active contract covering this period' };
+  if (!contract) {
+    return { ok: false, reason: 'No active contract covering this period', tag: await noContractTag(employeeId, start) };
+  }
 
   const factor = prorationFactor(emp.hireDate, period);
-  if (factor.isZero()) return { ok: false, reason: 'Hire date is after this period' };
+  if (factor.isZero()) return { ok: false, reason: 'Hire date is after this period', tag: 'Starts later' };
   if (factor.lessThan(1)) warnings.push(`Joined during the period - paid ${factor.times(30).toFixed(0)}/30 days`);
 
   const c = emp.country;

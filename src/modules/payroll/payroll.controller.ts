@@ -2,13 +2,13 @@ import { Request } from 'express';
 import * as service from './payroll.service';
 import { writePayslipPdf } from './payslip.pdf';
 import {
-  commentSchema, createItemSchema, createItemTypeSchema, createRunSchema, listItemsQuerySchema, listRunsQuerySchema, stopItemSchema, updateItemSchema,
+  commentSchema, createItemSchema, createItemTypeSchema, createRunSchema, listItemsQuerySchema, listRunsQuerySchema, stopItemSchema,
+  updateItemSchema, updatePayslipSchema,
 } from './payroll.schema';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { parse } from '../../utils/validate';
 import { HttpError } from '../../utils/httpError';
 import { logAudit } from '../../utils/audit';
-import { getCompany } from '../../utils/settings';
 import { assertCountry, assertEmployee, employeeScope, entitiesOf } from '../../utils/scope';
 
 function idParam(req: Request): number {
@@ -64,24 +64,21 @@ export const payslipPdf = asyncHandler(async (req, res) => {
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Cache-Control', 'private, no-store');
   res.attachment(`payslip-${slip.run.period}-${slip.employeeCode}.pdf`);
-  writePayslipPdf(
-    {
-      company: await getCompany(),
-      period: slip.run.period,
-      employeeCode: slip.employeeCode,
-      employeeName: slip.employeeName,
-      department: slip.department,
-      jobTitle: slip.jobTitle,
-      currency: slip.currency,
-      earnings: slip.earnings as never,
-      deductions: slip.deductions as never,
-      grossSalary: slip.grossSalary.toFixed(),
-      totalDeductions: slip.totalDeductions.toFixed(),
-      netSalary: slip.netSalary.toFixed(),
-      generatedAt: new Date(),
-    },
-    res
-  );
+  writePayslipPdf(await service.payslipPdfInput(slip), res);
+});
+
+export const updatePayslip = asyncHandler(async (req, res) => {
+  const { invoiceNumber } = parse(updatePayslipSchema, req.body);
+  res.json(await service.updateInvoiceNumber(idParam(req), invoiceNumber ?? null, req.user!, ip(req)));
+});
+
+export const emailPayslip = asyncHandler(async (req, res) => {
+  await service.emailPayslip(idParam(req), req.user!, ip(req));
+  res.status(204).end();
+});
+
+export const emailRunPayslips = asyncHandler(async (req, res) => {
+  res.json(await service.emailRunPayslips(idParam(req), req.user!, ip(req)));
 });
 
 // allowance / deduction categories and entries
