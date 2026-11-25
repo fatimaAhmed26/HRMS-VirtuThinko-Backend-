@@ -88,3 +88,30 @@ export const setPassword: RequestHandler = async (req, res, next) => {
     next(err);
   }
 };
+
+export const employeeMatch: RequestHandler = async (req, res, next) => {
+  try {
+    res.json(await authService.employeeMatch(req.user!.id));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const linkSchema = z.object({ employeeId: z.number().int().positive() });
+
+// Linking changes what the token says, so this session gets a new one (as after a password change)
+export const linkEmployee: RequestHandler = async (req, res, next) => {
+  try {
+    const parsed = linkSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: 'employeeId is required' });
+      return;
+    }
+    await authService.linkOwnEmployee(req.user!.id, parsed.data.employeeId, req.ip ?? null);
+    const { accessToken, refreshToken, user } = await authService.sessionFor(req.user!.id);
+    res.cookie(REFRESH_COOKIE, refreshToken, cookieOptions);
+    res.json({ accessToken, user });
+  } catch (err) {
+    next(err);
+  }
+};

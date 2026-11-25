@@ -731,9 +731,10 @@ model Announcement {
   body                 String    @db.Text
   priority             String    @default("normal") @db.VarChar(10) // normal | important | urgent
   pinned               Boolean   @default(false)
-  audience             String    @default("all") @db.VarChar(15)    // all | departments | employees
+  audience             String    @default("all") @db.VarChar(15)    // all | departments | employees | countries
   departmentIds        Json?     @map("department_ids")
   employeeIds          Json?     @map("employee_ids")
+  countries            Json?     @map("countries")                            // ["BH", "SA"] when audience = countries
   publishAt            DateTime  @default(now()) @map("publish_at")
   expiresAt            DateTime? @map("expires_at")
   attachmentName       String?   @map("attachment_name") @db.VarChar(255)

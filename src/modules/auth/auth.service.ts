@@ -147,3 +147,44 @@ export async function setPassword(token: string, password: string) {
     await logAudit({ actorUserId: user.id, action: 'user.password_set', entity: 'User', entityId: user.id, ip: null }, tx);
   });
 }
+
+// An account can act as its own employee record: the record with the same email, linked once.
+// Returns the matching record (if any) so the employee view can offer the link.
+export async function employeeMatch(userId: number) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, employeeId: true } });
+  if (!user) throw new HttpError(404, 'User not found');
+  if (user.employeeId) return { linked: true, match: null };
+
+  const emp = await prisma.employee.findFirst({
+    where: { email: user.email },
+    select: { id: true, employeeCode: true, firstName: true, lastName: true, jobTitle: true, status: true, employmentType: true, user: { select: { id: true } } },
+  });
+  if (!emp) return { linked: false, match: null };
+  const linkable = emp.status === 'active' && emp.employmentType !== 'Intern' && !emp.user;
+  return {
+    linked: false,
+    match: { id: emp.id, employeeCode: emp.employeeCode, firstName: emp.firstName, lastName: emp.lastName, jobTitle: emp.jobTitle, linkable },
+  };
+}
+
+export async function linkOwnEmployee(userId: number, employeeId: number, ip: string | null) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, employeeId: true } });
+  if (!user) throw new HttpError(404, 'User not found');
+  if (user.employeeId) throw new HttpError(400, 'This account is already linked to an employee record');
+
+  const emp = await prisma.employee.findUnique({
+    where: { id: employeeId },
+    select: { id: true, email: true, status: true, employmentType: true, user: { select: { id: true } } },
+  });
+  if (!emp || emp.email.toLowerCase() !== user.email.toLowerCase()) {
+    throw new HttpError(400, 'Only the employee record with this account\'s email can be linked');
+  }
+  if (emp.status !== 'active') throw new HttpError(400, 'Cannot link an account to an inactive employee');
+  if (emp.employmentType === 'Intern') throw new HttpError(400, 'Interns do not get a portal account');
+  if (emp.user) throw new HttpError(409, 'This employee already has a user account');
+
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id: userId }, data: { employeeId: emp.id } });
+    await logAudit({ actorUserId: userId, action: 'user.link_employee', entity: 'User', entityId: userId, changes: { employeeId: { from: null, to: emp.id } }, ip }, tx);
+  });
+}

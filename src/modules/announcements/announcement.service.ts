@@ -11,11 +11,12 @@ type Ip = string | null;
 type Row = Prisma.AnnouncementGetPayload<object>;
 
 const ids = (v: Prisma.JsonValue | null) => (Array.isArray(v) ? (v as number[]) : []);
+const countriesOf = (v: Prisma.JsonValue | null) => (Array.isArray(v) ? (v as string[]) : []);
 
 // Never expose the stored file name
 function present(a: Row) {
   const { attachmentStoredName, ...rest } = a;
-  return { ...rest, departmentIds: ids(a.departmentIds), employeeIds: ids(a.employeeIds), hasAttachment: Boolean(attachmentStoredName) };
+  return { ...rest, departmentIds: ids(a.departmentIds), employeeIds: ids(a.employeeIds), countries: countriesOf(a.countries), hasAttachment: Boolean(attachmentStoredName) };
 }
 
 function isLive(a: Row, now = new Date()) {
@@ -23,15 +24,16 @@ function isLive(a: Row, now = new Date()) {
 }
 
 // Is this announcement meant for this employee?
-function targets(a: Row, emp: { id: number; departmentId: number | null } | null) {
+function targets(a: Row, emp: { id: number; departmentId: number | null; country: string } | null) {
   if (a.audience === 'all') return true;
   if (!emp) return false;
+  if (a.audience === 'countries') return countriesOf(a.countries).includes(emp.country);
   if (a.audience === 'departments') return emp.departmentId !== null && ids(a.departmentIds).includes(emp.departmentId);
   return ids(a.employeeIds).includes(emp.id);
 }
 
 async function employeeOf(user: AuthUser) {
-  return user.employeeId ? prisma.employee.findUnique({ where: { id: user.employeeId }, select: { id: true, departmentId: true } }) : null;
+  return user.employeeId ? prisma.employee.findUnique({ where: { id: user.employeeId }, select: { id: true, departmentId: true, country: true } }) : null;
 }
 
 // Users who should get the in app notification
@@ -39,6 +41,7 @@ async function recipientUserIds(a: Row) {
   const where: Prisma.UserWhereInput = { status: 'active' };
   if (a.audience === 'departments') where.employee = { departmentId: { in: ids(a.departmentIds) } };
   if (a.audience === 'employees') where.employeeId = { in: ids(a.employeeIds) };
+  if (a.audience === 'countries') where.employee = { country: { in: countriesOf(a.countries) } };
   return (await prisma.user.findMany({ where, select: { id: true } })).map((u) => u.id);
 }
 
@@ -52,9 +55,10 @@ export async function notifyIfLive(a: Row) {
   await prisma.announcement.update({ where: { id: a.id }, data: { notified: true } });
 }
 
-function validateTargets(input: { audience?: string; departmentIds?: number[]; employeeIds?: number[] }) {
+function validateTargets(input: { audience?: string; departmentIds?: number[]; employeeIds?: number[]; countries?: string[] }) {
   if (input.audience === 'departments' && !input.departmentIds?.length) throw new HttpError(400, 'Choose at least one department');
   if (input.audience === 'employees' && !input.employeeIds?.length) throw new HttpError(400, 'Choose at least one employee');
+  if (input.audience === 'countries' && !input.countries?.length) throw new HttpError(400, 'Choose Bahrain, Saudi Arabia or both');
 }
 
 export async function create(input: AnnouncementInput, user: AuthUser, ip: Ip) {
@@ -65,6 +69,7 @@ export async function create(input: AnnouncementInput, user: AuthUser, ip: Ip) {
         title: input.title, body: input.body, priority: input.priority, pinned: input.pinned, audience: input.audience,
         departmentIds: input.audience === 'departments' ? input.departmentIds : Prisma.DbNull,
         employeeIds: input.audience === 'employees' ? input.employeeIds : Prisma.DbNull,
+        countries: input.audience === 'countries' ? input.countries : Prisma.DbNull,
         publishAt: input.publishAt ?? new Date(), expiresAt: input.expiresAt ?? null, createdByUserId: user.id,
       },
     });
@@ -83,6 +88,7 @@ export async function update(id: number, input: UpdateAnnouncementInput, user: A
     audience: input.audience ?? before.audience,
     departmentIds: input.departmentIds ?? ids(before.departmentIds),
     employeeIds: input.employeeIds ?? ids(before.employeeIds),
+    countries: input.countries ?? countriesOf(before.countries),
   });
   const data: Prisma.AnnouncementUpdateInput = {
     title: input.title, body: input.body, priority: input.priority, pinned: input.pinned, audience: input.audience,
@@ -90,6 +96,7 @@ export async function update(id: number, input: UpdateAnnouncementInput, user: A
   };
   if (input.departmentIds) data.departmentIds = input.departmentIds;
   if (input.employeeIds) data.employeeIds = input.employeeIds;
+  if (input.countries) data.countries = input.countries;
   const a = await prisma.$transaction(async (tx) => {
     const u = await tx.announcement.update({ where: { id }, data });
     await logAudit({ actorUserId: user.id, action: 'announcement.update', entity: 'Announcement', entityId: id, changes: { fields: Object.keys(input) }, ip }, tx);
