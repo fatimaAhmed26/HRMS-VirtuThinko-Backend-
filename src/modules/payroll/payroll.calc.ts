@@ -4,6 +4,7 @@ import prisma from '../../config/prisma';
 import { countDays, monthsOfService, toDateKey, type Tier } from '../leave/leave.rules';
 import { contributionBase, D, dailyRate, itemCode, periodRange, prorationFactor, round, socialInsurance } from './payroll.rules';
 import type { ContractTerms } from '../contracts/contract.schema';
+import { getGosiEmployeeRate } from './payroll.gosi';
 
 export interface LineItem {
   code: string;
@@ -148,7 +149,18 @@ export async function calculatePayslip(employeeId: number, period: string): Prom
     const base = contributionBase(c, basic.plus(housing).plus(contributoryExtra));
     const years = emp.hireDate ? monthsOfService(emp.hireDate, end) / 12 : 0;
     const si = socialInsurance({ country: c, isNational: emp.isNational, siNewScheme: emp.siNewScheme, yearsOfService: years }, period);
-    for (const r of si.employee) {
+    // Saudi nationals: GOSI employee deductions need the employee share set in Payroll settings
+    let employeeLines = si.employee;
+    if (c === 'SA' && emp.isNational) {
+      const gosiRate = await getGosiEmployeeRate();
+      if (gosiRate === null) {
+        employeeLines = [];
+        warnings.push('GOSI employee share is not set in Payroll settings - GOSI not deducted');
+      } else {
+        employeeLines = si.employee.map((r) => (r.code === 'GOSI_ANNUITY' ? { ...r, rate: gosiRate } : r));
+      }
+    }
+    for (const r of employeeLines) {
       deductions.push({ code: r.code, name: r.name, amount: money(base.times(r.rate).div(100)), source: 'statutory', rate: r.rate });
     }
     for (const r of si.employer) {

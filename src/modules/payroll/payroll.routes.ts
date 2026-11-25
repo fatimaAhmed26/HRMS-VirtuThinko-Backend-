@@ -7,6 +7,9 @@ import { HttpError } from '../../utils/httpError';
 import { authenticate, requirePermission } from '../../middleware/auth';
 import prisma from '../../config/prisma';
 import { assertCountry, assertEmployee } from '../../utils/scope';
+import { parse } from '../../utils/validate';
+import { gosiSettingSchema } from './payroll.schema';
+import { getGosiEmployeeRate, saveGosiEmployeeRate } from './payroll.gosi';
 
 const router = Router();
 router.use(authenticate);
@@ -65,6 +68,15 @@ router.post('/runs/:id/pay', requirePermission('payroll:process'), c.transition(
 router.get('/runs/:id/bank-file', requirePermission('payroll:process'), c.bankFile);
 router.post('/runs/:id/email-payslips', requirePermission('payroll:process'), c.emailRunPayslips);
 router.delete('/runs/:id', requirePermission('payroll:edit'), c.deleteRun);
+
+// employee GOSI share for Saudi nationals (Payroll settings)
+router.get('/social-insurance', requirePermission('payroll:view'), asyncHandler(async (_req, res) => {
+  res.json({ gosiEmployeeRate: await getGosiEmployeeRate() });
+}));
+router.patch('/social-insurance', requirePermission('payroll:edit'), asyncHandler(async (req, res) => {
+  const input = parse(gosiSettingSchema, req.body);
+  res.json({ gosiEmployeeRate: await saveGosiEmployeeRate(input.gosiEmployeeRate, req.user!.id, req.ip ?? null) });
+}));
 
 // allowance & deduction categories
 router.get('/item-types', requirePermission('payroll:view'), c.listItemTypes);

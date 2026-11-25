@@ -142,15 +142,21 @@ export async function runSheetExcel(id: number) {
   ws.addRow([`All amounts in ${sheet.currency}`]);
   ws.addRow([]);
 
-  const headers = ['No.', 'Employee name', 'Working days', 'Client', 'Job title', ...sheet.columns.map((c) => c.label)];
+  // payment columns follow the amounts, as on the run screen: Bahrain bank and contract, KSA IBAN, invoice and payment status
+  const payHeads = sheet.entity === 'BH' ? ['Payment method', 'Contract'] : ['IBAN', 'Invoice number', 'Payment status'];
+  const payCells = (r: (typeof sheet.rows)[number]) => (sheet.entity === 'BH'
+    ? [r.paymentMethod ?? 'Missing bank details', r.contractStatus]
+    : [r.iban ?? '', r.invoiceNumber ?? '', r.paymentStatus]);
+
+  const headers = ['No.', 'Employee name', 'Working days', 'Client', 'Job title', ...sheet.columns.map((c) => c.label), ...payHeads];
   const header = ws.addRow(headers);
   header.font = { bold: true };
   header.alignment = { wrapText: true, vertical: 'middle' };
 
   for (const r of sheet.rows) {
-    ws.addRow([r.no, r.employeeName, r.workingDays, r.client, r.jobTitle, ...sheet.columns.map((c) => Number(r.amounts[c.key]))]);
+    ws.addRow([r.no, r.employeeName, r.workingDays, r.client, r.jobTitle, ...sheet.columns.map((c) => Number(r.amounts[c.key])), ...payCells(r)]);
   }
-  const total = ws.addRow(['', 'Total', '', '', '', ...sheet.columns.map((c) => Number(sheet.totals[c.key]))]);
+  const total = ws.addRow(['', 'Total', '', '', '', ...sheet.columns.map((c) => Number(sheet.totals[c.key])), ...payHeads.map(() => '')]);
   total.font = { bold: true };
 
   // amount columns use the currency's decimals (BHD 3, SAR 2)

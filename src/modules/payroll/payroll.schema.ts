@@ -22,6 +22,11 @@ export const updatePayslipSchema = z.object({
   invoiceNumber: z.string().trim().max(40).nullable().optional(),
 });
 
+// Employee GOSI share for Saudi nationals, in percent; null clears it (not set)
+export const gosiSettingSchema = z.object({
+  gosiEmployeeRate: z.number().min(0).max(30).nullable(),
+});
+
 export const createItemTypeSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{2,30}$/, 'Use letters, numbers and _'),
   name: z.string().trim().min(1).max(100),
