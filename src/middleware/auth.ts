@@ -5,7 +5,11 @@ interface AccessPayload extends JwtPayload {
   employeeId: number | null;
   roles: string[];
   permissions: string[];
+  mustChangePassword?: boolean;
 }
+
+// Until the user has chosen their own password, only these calls work; anything else gets PASSWORD_CHANGE_REQUIRED
+const PASSWORD_CHANGE_ALLOWED = new Set(['/api/users/me/password', '/api/auth/me']);
 
 // Verifies "Authorization: Bearer <token>" and puts the user on req.user
 export function authenticate(req: Request, res: Response, next: NextFunction): void {
@@ -22,11 +26,18 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
       employeeId: payload.employeeId,
       roles: payload.roles,
       permissions: payload.permissions,
+      mustChangePassword: payload.mustChangePassword === true,
     };
-    next();
   } catch {
     res.status(401).json({ message: 'Invalid or expired token' });
+    return;
   }
+
+  if (req.user.mustChangePassword && !PASSWORD_CHANGE_ALLOWED.has(req.originalUrl.split('?')[0])) {
+    res.status(403).json({ message: 'Choose your own password before continuing', code: 'PASSWORD_CHANGE_REQUIRED' });
+    return;
+  }
+  next();
 }
 
 // Usage: router.get('/', authenticate, requirePermission('employee:view'), handler)

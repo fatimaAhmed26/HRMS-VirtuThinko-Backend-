@@ -61,7 +61,7 @@ export const me: RequestHandler = async (req, res, next) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user!.id },
-      select: { id: true, username: true, email: true, employeeId: true, lastLoginAt: true },
+      select: { id: true, username: true, email: true, employeeId: true, lastLoginAt: true, mustChangePassword: true },
     });
     res.json({ ...user, roles: req.user!.roles, permissions: req.user!.permissions });
   } catch (err) {

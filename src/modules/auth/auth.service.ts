@@ -39,7 +39,7 @@ const DUMMY_HASH = '$2b$12$xkVMRYASn3ONiQQnkFE1.eu4Kut1Pa9s4ffLI1TxEXtzhT74u5Z36
 
 function signTokens(user: UserWithAccess, access: Access) {
   const accessToken = jwt.sign(
-    { sub: String(user.id), employeeId: user.employeeId, ...access },
+    { sub: String(user.id), employeeId: user.employeeId, mustChangePassword: user.mustChangePassword, ...access },
     process.env.JWT_ACCESS_SECRET as string,
     { algorithm: JWT_ALGORITHM, expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as SignOptions['expiresIn'] }
   );
@@ -57,6 +57,7 @@ function publicUser(user: UserWithAccess, access: Access) {
     username: user.username,
     email: user.email,
     employeeId: user.employeeId,
+    mustChangePassword: user.mustChangePassword,
     roles: access.roles,
     permissions: access.permissions,
   };

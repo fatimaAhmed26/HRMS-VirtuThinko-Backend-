@@ -199,3 +199,8 @@ export const updateMeSchema = z.object({
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 export type ListEmployeesQuery = z.infer<typeof listQuerySchema>;
+
+// Create form: can also create the employee's portal login and email the temporary password
+export const createEmployeeWithLoginSchema = createEmployeeSchema.extend({
+  createLogin: z.boolean().default(false),
+});

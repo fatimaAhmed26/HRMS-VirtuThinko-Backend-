@@ -20,6 +20,7 @@ const PERMISSIONS: Record<string, string[]> = {
   asset:        ['view', 'manage'],
   report:       ['view', 'export'],
   user:         ['view', 'manage'],
+  login:        ['create'],
   role:         ['view', 'manage'],
   audit:        ['view'],
   settings:     ['manage'],

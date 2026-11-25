@@ -4,6 +4,7 @@ export interface AuthUser {
   roles: string[];
   permissions: string[];
   entities?: string[];
+  mustChangePassword?: boolean;
 }
 
 declare global {

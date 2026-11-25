@@ -2,6 +2,9 @@ import { Prisma } from '@prisma/client';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { decrypt, encrypt, mask } from '../../utils/crypto';
+import { hashPassword, generateTempPassword } from '../../utils/password';
+import { sendMail } from '../../utils/mailer';
+import { CLIENT_URL } from '../../config/env';
 import { diff, logAudit } from '../../utils/audit';
 import type { CreateEmployeeInput, ListEmployeesQuery, UpdateEmployeeInput } from './employee.schema';
 
@@ -179,13 +182,76 @@ export async function getById(id: number, canSeeBank: boolean, canSeeMedical = f
   return present(emp, canSeeBank, canSeeMedical);
 }
 
-export async function create(input: CreateEmployeeInput, actor: Actor) {
+function welcomeText(firstName: string, username: string, email: string, password: string) {
+  return [
+    `Hi ${firstName},`,
+    '',
+    'Your VirtuThinko HR portal account is ready.',
+    '',
+    `Sign in at: ${CLIENT_URL}`,
+    `Username: ${username}`,
+    `Email: ${email} (you can also sign in with this)`,
+    `Temporary password: ${password}`,
+    '',
+    'You will be asked to choose your own password the first time you sign in.',
+    'If you did not expect this email, tell HR.',
+  ].join('\n');
+}
+
+// Login for a new employee: username = employee code, sign-in email = work email.
+// The welcome email is sent inside the transaction, so if it cannot be sent nothing is saved.
+async function createPortalLogin(
+  tx: Prisma.TransactionClient,
+  p: { employee: { id: number; firstName: string; email: string }; code: string; passwordHash: string; tempPassword: string; actor: Actor }
+) {
+  const username = p.code.replace(/[^a-zA-Z0-9._-]/g, '-');
+  if (username.length < 3) throw new HttpError(400, 'The employee code needs at least 3 letters or numbers to create a login');
+
+  const taken = await tx.user.findFirst({ where: { OR: [{ username }, { email: p.employee.email }] }, select: { id: true } });
+  if (taken) throw new HttpError(409, `A login already exists for ${p.employee.email} or username ${username}`);
+
+  const role = await tx.role.findUniqueOrThrow({ where: { name: 'Employee' }, select: { id: true } });
+  const user = await tx.user.create({
+    data: {
+      username,
+      email: p.employee.email,
+      passwordHash: p.passwordHash,
+      mustChangePassword: true,
+      employeeId: p.employee.id,
+      roles: { create: { roleId: role.id } },
+    },
+    select: { id: true },
+  });
+
+  await sendMail({
+    to: p.employee.email,
+    subject: 'Your VirtuThinko HR portal login',
+    text: welcomeText(p.employee.firstName, username, p.employee.email, p.tempPassword),
+  });
+
+  // the password itself is never written to the audit log
+  await logAudit(
+    {
+      actorUserId: p.actor.userId,
+      action: 'user.create',
+      entity: 'User',
+      entityId: user.id,
+      changes: { username, employeeId: p.employee.id, roles: ['Employee'], source: 'employee.create' },
+      ip: p.actor.ip,
+    },
+    tx
+  );
+}
+
+export async function create(input: CreateEmployeeInput, actor: Actor, options: { createLogin?: boolean } = {}) {
   if (input.employmentType === 'Outsourced' && !input.clientCompanyId) {
     throw new HttpError(400, 'Outsourced staff need a client company');
   }
   await checkReferences(input);
 
   const { columns, dependants, qualifications, previousEmployments } = toColumns(input);
+  const tempPassword = options.createLogin ? generateTempPassword() : null;
+  const passwordHash = tempPassword ? await hashPassword(tempPassword) : null;
   const created = await prisma.$transaction(async (tx) => {
     const employeeCode = input.employeeCode || (await nextEmployeeCode(tx));
     const emp = await tx.employee.create({
@@ -214,8 +280,11 @@ export async function create(input: CreateEmployeeInput, actor: Actor) {
       },
       tx
     );
+    if (tempPassword && passwordHash) {
+      await createPortalLogin(tx, { employee: emp, code: employeeCode, passwordHash, tempPassword, actor });
+    }
     return emp;
-  });
+  }, { timeout: 30000 }); // the welcome email is sent inside, so allow the mail server time
 
   return present(created, actor.canSeeBank, actor.canSeeMedical);
 }

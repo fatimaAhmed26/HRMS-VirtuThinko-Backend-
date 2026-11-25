@@ -19,6 +19,7 @@ model User {
   entityScope  String    @default("ALL") @map("entity_scope") @db.VarChar(3)
   lastLoginAt  DateTime? @map("last_login_at")
   tokenVersion Int       @default(0) @map("token_version") // raised on logout / password change / deactivation -> old refresh tokens stop working
+  mustChangePassword Boolean @default(false) @map("must_change_password") // true after a login is created or its password reset; cleared when the user sets their own
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 

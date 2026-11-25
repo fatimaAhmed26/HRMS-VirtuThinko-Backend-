@@ -2,7 +2,7 @@ import { Request } from 'express';
 import { z } from 'zod';
 import * as service from './employee.service';
 import { acceptanceLetter as buildAcceptanceLetter, proposalForm as buildProposalForm } from './acceptance-letter.service';
-import { createEmployeeSchema, listQuerySchema, statusSchema, updateEmployeeSchema, updateMeSchema } from './employee.schema';
+import { createEmployeeWithLoginSchema, listQuerySchema, statusSchema, updateEmployeeSchema, updateMeSchema } from './employee.schema';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { parse } from '../../utils/validate';
 import { HttpError } from '../../utils/httpError';
@@ -46,9 +46,13 @@ export const getById = asyncHandler(async (req, res) => {
 });
 
 export const create = asyncHandler(async (req, res) => {
-  const input = parse(createEmployeeSchema, req.body);
+  const { createLogin, ...input } = parse(createEmployeeWithLoginSchema, req.body);
   await assertCountry(req.user!, input.country ?? 'BH'); // HR can only add staff to their own entity
-  res.status(201).json(await service.create(input, actorFrom(req)));
+  // a portal login needs its own permission, on top of employee:create
+  if (createLogin && !req.user!.permissions.includes('login:create')) {
+    throw new HttpError(403, 'You do not have permission to create portal logins');
+  }
+  res.status(201).json(await service.create(input, actorFrom(req), { createLogin }));
 });
 
 export const update = asyncHandler(async (req, res) => {

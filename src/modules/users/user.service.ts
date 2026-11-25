@@ -117,6 +117,7 @@ export async function create(input: CreateUserInput, actor: Actor) {
         username: input.username,
         email,
         passwordHash,
+        mustChangePassword: true, // every new login chooses its own password first
         employeeId: employee?.id ?? null,
         entityScope: input.entityScope ?? 'ALL',
         roles: { create: roles.map((r) => ({ roleId: r.id })) },
@@ -218,7 +219,7 @@ export async function resetPassword(id: number, password: string | undefined, ac
   const passwordHash = await hashPassword(password ?? tempPassword!);
 
   await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id }, data: { passwordHash } });
+    await tx.user.update({ where: { id }, data: { passwordHash, mustChangePassword: true } });
     await revokeSessions(id, tx); // old sessions end; they sign in with the new password
     // the password itself is never written to the audit log
     await logAudit({ actorUserId: actor.userId, action: 'user.password_reset', entity: 'User', entityId: id, ip: actor.ip }, tx);
@@ -237,7 +238,7 @@ export async function changeOwnPassword(userId: number, currentPassword: string,
   if (currentPassword === newPassword) throw new HttpError(400, 'New password must be different');
 
   await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(newPassword) } });
+    await tx.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(newPassword), mustChangePassword: false } });
     await revokeSessions(userId, tx); // signs out other devices; the controller gives this device a new session
     await logAudit({ actorUserId: userId, action: 'user.password_change', entity: 'User', entityId: userId, ip }, tx);
   });
