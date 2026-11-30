@@ -5,7 +5,7 @@ import { logAudit } from '../../utils/audit';
 import { getCompany, getSettings } from '../../utils/settings';
 import type { AuthUser } from '../../types/express';
 import { CURRENCY } from '../payroll/payroll.rules';
-import { createDocumentRequest } from '../signatures/signature.service';
+import { createDocumentRequest, signedCopy } from '../signatures/signature.service';
 import { contractPdf } from './contract.pdf';
 import type { ContractTerms, CreateContractInput, ListContractsQuery } from './contract.schema';
 
@@ -176,9 +176,14 @@ async function buildPdf(c: ContractRow) {
   return { buffer, fileName: `${safeName}.pdf`, signatureSpot };
 }
 
-export async function pdf(id: number) {
+// Once the employee has signed, HR gets the signed copy (the same PDF the employee downloads), not a fresh unsigned one
+export async function pdf(id: number, user: AuthUser) {
   const c = await prisma.contract.findUnique({ where: { id }, include: contractInclude });
   if (!c) throw new HttpError(404, 'Contract not found');
+  if (c.signatureRequest?.status === 'signed') {
+    const signed = await signedCopy(c.signatureRequest.id, user);
+    return { buffer: signed.buffer, fileName: signed.name };
+  }
   return buildPdf(c);
 }
 
