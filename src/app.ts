@@ -25,6 +25,7 @@ import scannerRoutes from './modules/scanner/scanner.routes';
 import assetRoutes from './modules/assets/asset.routes';
 import { signatureRouter, publicSignatureRouter } from './modules/signatures/signature.routes';
 import { onboardingRouter, publicOnboardingRouter } from './modules/onboarding/onboarding.routes';
+import mediaRoutes from './modules/media/media.routes';
 import { HttpError } from './utils/httpError';
 import { CLIENT_URL } from './config/env';
 
@@ -63,6 +64,7 @@ app.use('/api/signatures', signatureRouter);
 app.use('/api/public/signatures', publicSignatureRouter); // no sign-in: the token in the link is the key
 app.use('/api/onboarding-links', onboardingRouter);
 app.use('/api/public/onboarding', publicOnboardingRouter); // no sign-in: the token in the link is the key
+app.use('/api/media', mediaRoutes);                       // VirtuMedia: employee photos, videos and quotes
 
 // 404 handler
 app.use((_req: Request, res: Response) => {

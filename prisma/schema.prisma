@@ -262,6 +262,9 @@ model Employee {
   previousEmployments PreviousEmployment[]
   assetAssignments    AssetAssignment[]
   signatureRequests   SignatureRequest[]
+  mediaPosts          MediaPost[]
+  mediaLikes          MediaLike[]
+  mediaComments       MediaComment[]
 
   @@map("employees")
 }
@@ -762,4 +765,50 @@ model OnboardingLink {
   files           Json?     // checklist key -> { storedName, name }
 
   @@map("onboarding_links")
+}
+
+// ─────────── VirtuMedia (employee feed) ───────────
+
+model MediaPost {
+  id              Int       @id @default(autoincrement()) @map("media_post_id")
+  employeeId      Int       @map("employee_id")
+  kind            String    @db.VarChar(10)                     // text | quote | photo | video
+  body            String    @db.Text
+  mediaStoredName String?   @unique @map("media_stored_name") @db.VarChar(100) // random name on disk
+  mediaName       String?   @map("media_name") @db.VarChar(255)
+  mediaMime       String?   @map("media_mime") @db.VarChar(50)
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  employee Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  likes    MediaLike[]
+  comments MediaComment[]
+
+  @@index([createdAt])
+  @@map("media_posts")
+}
+
+model MediaLike {
+  postId     Int      @map("post_id")
+  employeeId Int      @map("employee_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  post     MediaPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  employee Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@id([postId, employeeId])
+  @@map("media_likes")
+}
+
+model MediaComment {
+  id         Int      @id @default(autoincrement()) @map("media_comment_id")
+  postId     Int      @map("post_id")
+  employeeId Int      @map("employee_id")
+  body       String   @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  post     MediaPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  employee Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@map("media_comments")
 }
