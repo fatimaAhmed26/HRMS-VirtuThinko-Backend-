@@ -7,6 +7,7 @@ import { newPasswordSetup } from '../../utils/passwordSetup';
 import { sendMail } from '../../utils/mailer';
 import { CLIENT_URL } from '../../config/env';
 import { revokeSessions } from '../auth/auth.service';
+import { ENTITY_SCOPES } from '../../utils/scope';
 import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from './user.schema';
 
 export interface Actor {
@@ -83,6 +84,25 @@ async function checkEmployee(employeeId: number, exceptUserId?: number) {
   return emp;
 }
 
+// Nobody can edit, reset, deactivate or re-role an account that has access they don't have themselves
+async function assertCanManage(targetId: number, actor: Actor) {
+  const target = await prisma.user.findUnique({
+    where: { id: targetId },
+    select: { roles: { select: { role: { select: { permissions: { select: { permission: { select: { name: true } } } } } } } } },
+  });
+  if (!target) throw new HttpError(404, 'User not found');
+  const held = actor.permissions ?? [];
+  const higher = target.roles.some((r) => r.role.permissions.some((p) => !held.includes(p.permission.name)));
+  if (higher) throw new HttpError(403, 'You cannot manage an account that has more access than you');
+}
+
+// A user limited to one entity (BH or SA) can only give that same entity
+async function checkScope(scope: (typeof ENTITY_SCOPES)[number], actor: Actor) {
+  const me = await prisma.user.findUnique({ where: { id: actor.userId }, select: { entityScope: true } });
+  const mine = me?.entityScope ?? 'ALL';
+  if (mine !== 'ALL' && scope !== mine) throw new HttpError(403, `Your access is limited to ${mine}, so you can only give ${mine} access`);
+}
+
 // Prevent locking everyone out: there must always be one active Super Admin
 async function assertNotLastSuperAdmin(userId: number) {
   const isSuper = await prisma.userRole.findFirst({ where: { userId, role: { name: SUPER_ADMIN } } });
@@ -132,6 +152,10 @@ export async function create(input: CreateUserInput, actor: Actor) {
   const email = input.email ?? employee?.email;
   if (!email) throw new HttpError(400, 'Email is required when no employee is linked');
 
+  const me = await prisma.user.findUnique({ where: { id: actor.userId }, select: { entityScope: true } });
+  const entityScope = input.entityScope ?? me?.entityScope ?? 'ALL';
+  await checkScope(entityScope as (typeof ENTITY_SCOPES)[number], actor);
+
   const setup = await newPasswordSetup();
 
   const user = await prisma.$transaction(async (tx) => {
@@ -144,7 +168,7 @@ export async function create(input: CreateUserInput, actor: Actor) {
         passwordSetExpiresAt: setup.expiresAt,
         mustChangePassword: true, // every new login chooses its own password first
         employeeId: employee?.id ?? null,
-        entityScope: input.entityScope ?? 'ALL',
+        entityScope,
         roles: { create: roles.map((r) => ({ roleId: r.id })) },
       },
       select: userSelect,
@@ -161,7 +185,7 @@ export async function create(input: CreateUserInput, actor: Actor) {
     );
     await sendMail({ to: u.email, subject: 'Set your VirtuThinko HR portal password', text: setupText(u.username, `${CLIENT_URL}/set-password/${setup.token}`) });
     return u;
-  });
+  }, { timeout: 30000 }); // the email is sent inside, so allow the mail server time
 
   // HR never sees the password: the user chooses it from the emailed link
   return { user: present(user), message: `A link to set the password was emailed to ${user.email}` };
@@ -170,6 +194,14 @@ export async function create(input: CreateUserInput, actor: Actor) {
 export async function update(id: number, input: UpdateUserInput, actor: Actor) {
   const before = await prisma.user.findUnique({ where: { id } });
   if (!before) throw new HttpError(404, 'User not found');
+  if (id === actor.userId) {
+    const widening = input.entityScope !== undefined && input.entityScope !== before.entityScope;
+    const relinking = input.employeeId !== undefined && input.employeeId !== before.employeeId;
+    if (widening || relinking) throw new HttpError(400, 'You cannot change your own access or linked employee');
+  } else {
+    await assertCanManage(id, actor);
+  }
+  if (input.entityScope !== undefined) await checkScope(input.entityScope, actor);
   if (input.employeeId) await checkEmployee(input.employeeId, id);
 
   const changes = diff(before, input);
@@ -185,6 +217,7 @@ export async function update(id: number, input: UpdateUserInput, actor: Actor) {
 
 export async function setRoles(id: number, roleIds: number[], actor: Actor) {
   if (id === actor.userId) throw new HttpError(400, 'You cannot change your own roles');
+  await assertCanManage(id, actor);
   const before = await findOrThrow(id);
   const roles = await checkRoles(roleIds, actor);
 
@@ -213,6 +246,7 @@ export async function setRoles(id: number, roleIds: number[], actor: Actor) {
 
 export async function setStatus(id: number, status: 'active' | 'inactive', actor: Actor) {
   if (id === actor.userId) throw new HttpError(400, 'You cannot change your own account status');
+  await assertCanManage(id, actor);
   const before = await findOrThrow(id);
   if (before.status === status) throw new HttpError(400, `User is already ${status}`);
   if (status === 'inactive') await assertNotLastSuperAdmin(id);
@@ -241,6 +275,7 @@ export async function setStatus(id: number, status: 'active' | 'inactive', actor
 
 // HR does not see or choose the password: the user gets a link by email and sets their own
 export async function resetPassword(id: number, actor: Actor) {
+  if (id !== actor.userId) await assertCanManage(id, actor);
   const user = await findOrThrow(id);
   const setup = await newPasswordSetup();
 
@@ -262,7 +297,7 @@ export async function resetPassword(id: number, actor: Actor) {
     });
     // the password itself is never written to the audit log
     await logAudit({ actorUserId: actor.userId, action: 'user.password_reset', entity: 'User', entityId: id, ip: actor.ip }, tx);
-  });
+  }, { timeout: 30000 }); // the email is sent inside, so allow the mail server time
 
   return { message: `A link to set a new password was emailed to ${user.email}` };
 }
