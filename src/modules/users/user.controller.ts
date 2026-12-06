@@ -15,7 +15,7 @@ import { parse } from '../../utils/validate';
 import { HttpError } from '../../utils/httpError';
 
 function actorFrom(req: Request): service.Actor {
-  return { userId: req.user!.id, ip: req.ip ?? null };
+  return { userId: req.user!.id, ip: req.ip ?? null, permissions: req.user!.permissions };
 }
 
 function idParam(req: Request): number {

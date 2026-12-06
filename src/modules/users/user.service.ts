@@ -12,6 +12,7 @@ import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from './user.sc
 export interface Actor {
   userId: number;
   ip: string | null;
+  permissions?: string[];
 }
 
 const SUPER_ADMIN = 'Super Admin';
@@ -55,11 +56,18 @@ async function findOrThrow(id: number) {
   return user;
 }
 
-async function checkRoles(roleIds: number[]) {
+// A role can only be given by someone who already has every permission in it
+async function checkRoles(roleIds: number[], actor: Actor) {
   const unique = [...new Set(roleIds)];
-  const found = await prisma.role.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } });
+  const found = await prisma.role.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, name: true, permissions: { select: { permission: { select: { name: true } } } } },
+  });
   if (found.length !== unique.length) throw new HttpError(400, 'One or more roles do not exist');
-  return found;
+  const held = actor.permissions ?? [];
+  const tooHigh = found.filter((r) => r.permissions.some((p) => !held.includes(p.permission.name)));
+  if (tooHigh.length) throw new HttpError(403, `You cannot assign a role with more access than you have: ${tooHigh.map((r) => r.name).join(', ')}`);
+  return found.map((r) => ({ id: r.id, name: r.name }));
 }
 
 // An employee can only have one login, and must be active
@@ -118,7 +126,7 @@ export async function getById(id: number) {
 }
 
 export async function create(input: CreateUserInput, actor: Actor) {
-  const roles = await checkRoles(input.roleIds);
+  const roles = await checkRoles(input.roleIds, actor);
   const employee = input.employeeId ? await checkEmployee(input.employeeId) : null;
 
   const email = input.email ?? employee?.email;
@@ -178,7 +186,7 @@ export async function update(id: number, input: UpdateUserInput, actor: Actor) {
 export async function setRoles(id: number, roleIds: number[], actor: Actor) {
   if (id === actor.userId) throw new HttpError(400, 'You cannot change your own roles');
   const before = await findOrThrow(id);
-  const roles = await checkRoles(roleIds);
+  const roles = await checkRoles(roleIds, actor);
 
   const removingSuper = before.roles.some((r) => r.role.name === SUPER_ADMIN) && !roles.some((r) => r.name === SUPER_ADMIN);
   if (removingSuper) await assertNotLastSuperAdmin(id);
