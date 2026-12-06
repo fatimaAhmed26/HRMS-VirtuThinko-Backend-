@@ -27,10 +27,11 @@ import { signatureRouter, publicSignatureRouter } from './modules/signatures/sig
 import { onboardingRouter, publicOnboardingRouter } from './modules/onboarding/onboarding.routes';
 import mediaRoutes from './modules/media/media.routes';
 import { HttpError } from './utils/httpError';
-import { CLIENT_URL } from './config/env';
+import { CLIENT_URL, TRUST_PROXY } from './config/env';
 
 const app = express();
 
+if (TRUST_PROXY !== false) app.set('trust proxy', TRUST_PROXY);
 app.use(helmet());
 app.use(cors({ origin: CLIENT_URL, credentials: true })); // browsers may only call the API from the React app
 app.use(express.json({ limit: '100kb' }));               // reject oversized JSON bodies
