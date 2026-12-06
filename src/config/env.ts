@@ -15,6 +15,10 @@ export function checkEnv() {
   const refresh = secret('JWT_REFRESH_SECRET');
   if (access && access === refresh) problems.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different');
   if (!/^[0-9a-fA-F]{64}$/.test(process.env.ENCRYPTION_KEY ?? '')) problems.push('ENCRYPTION_KEY must be 64 hex characters');
+  // a live (https) site must run in production mode, or the sign-in cookie is sent without "secure"
+  if (CLIENT_URL.startsWith('https://') && process.env.NODE_ENV !== 'production') {
+    problems.push('CLIENT_URL is https, so set NODE_ENV=production');
+  }
 
   if (problems.length) {
     console.error('\nThe server cannot start - fix these in .env:\n' + problems.map((p) => `  - ${p}`).join('\n') + '\n');
@@ -27,6 +31,9 @@ export function checkEnv() {
 export const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 // 127.0.0.1 = only this computer can reach the API. Set HOST=0.0.0.0 only when deploying behind a proxy.
 export const HOST = process.env.HOST || '127.0.0.1';
+// Behind a reverse proxy (IIS, nginx, a load balancer) set TRUST_PROXY=1 so each user's real IP is used
+// for the sign-in limit and the audit log, instead of every request looking like the proxy.
+export const TRUST_PROXY: number | false = /^\d+$/.test(process.env.TRUST_PROXY ?? '') ? Number(process.env.TRUST_PROXY) : false;
 
 // Import completed form (optional): reads filled onboarding forms with Claude.
 // Without a key the rest of the portal works and the import page says it is not set up.
