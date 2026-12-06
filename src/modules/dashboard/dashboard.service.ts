@@ -17,6 +17,7 @@ export async function adminDashboard(user: AuthUser) {
   until.setUTCDate(until.getUTCDate() + window);
   const entities = await entitiesOf(user);
   const emp = await employeeScope(user);
+  const canSeePayroll = user.permissions.includes('payroll:view'); // payroll is HR/payroll only
 
   const [statusCounts, onLeave, newHires, pendingLeave, pendingRequests, pendingPayItems, expiringContracts, expiringDocuments, runs, byDept, departments] =
     await Promise.all([
@@ -28,10 +29,12 @@ export async function adminDashboard(user: AuthUser) {
       prisma.employee.count({ where: { ...emp, hireDate: { gte: monthStart } } }),
       prisma.leaveRequest.groupBy({ by: ['status'], where: { status: { in: ['pending_manager', 'pending_hr'] }, employee: emp }, _count: { _all: true } }),
       prisma.employeeRequest.count({ where: { status: { in: ['pending', 'in_progress', 'approved'] }, employee: emp } }),
-      prisma.payItem.count({ where: { status: 'pending', employee: emp } }),
+      canSeePayroll ? prisma.payItem.count({ where: { status: 'pending', employee: emp } }) : 0,
       prisma.contract.count({ where: { status: 'active', endDate: { not: null, lte: until }, employee: emp } }),
       prisma.document.count({ where: { deletedAt: null, expiryDate: { not: null, lte: until }, employee: emp } }),
-      prisma.payrollRun.findMany({ where: { entity: { in: entities } }, orderBy: { period: 'desc' } }),
+      canSeePayroll
+        ? prisma.payrollRun.findMany({ where: { entity: { in: entities } }, orderBy: { period: 'desc' }, distinct: ['entity'] })
+        : [],
       prisma.employee.groupBy({ by: ['departmentId'], where: { ...emp, status: 'active' }, _count: { _all: true } }),
       prisma.department.findMany({ select: { id: true, name: true } }),
     ]);
