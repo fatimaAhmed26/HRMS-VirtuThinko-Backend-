@@ -93,11 +93,11 @@ export async function create(input: CreateContractInput, user: AuthUser, ip: str
   });
   if (!emp) throw new HttpError(404, 'Employee not found');
   if (emp.status !== 'active') throw new HttpError(400, 'Employee is not active');
-  // interns are paid a stipend through an internship contract, and only interns get one
+  // interns at VirtuThinko are unpaid: they get an internship contract with no salary, and only interns get one
   const isIntern = emp.employmentType === 'Intern';
-  if (isIntern && input.contractType !== 'internship') throw new HttpError(400, 'Interns need an internship contract (basicSalary = monthly stipend)');
+  if (isIntern && input.contractType !== 'internship') throw new HttpError(400, 'Interns need an internship contract');
   if (!isIntern && input.contractType === 'internship') throw new HttpError(400, 'Internship contracts are only for interns');
-  if (isIntern) Object.assign(input, { housingAllowance: 0, transportAllowance: 0 });
+  if (isIntern) Object.assign(input, { basicSalary: 0, housingAllowance: 0, transportAllowance: 0, items: [] });
   if (input.documentId) {
     const doc = await prisma.document.findFirst({ where: { id: input.documentId, deletedAt: null } });
     if (!doc || doc.employeeId !== emp.id) throw new HttpError(400, 'Contract document not found for this employee');
