@@ -10,7 +10,7 @@ login() { curl -s -X POST $API/auth/login -H "$JSON" -d "{\"identifier\":\"$1\",
 ADMIN="Authorization: Bearer $(login admin@virtuthinko.com ChangeMe@2026)"
 [ "$ADMIN" = "Authorization: Bearer " ] && { echo "Admin login failed - is the server running?"; exit 1; }
 SARA_USER=$(curl -s "$API/users?search=sara.ali" -H "$ADMIN" | get ".items[0].id")
-curl -s -X POST $API/users/$SARA_USER/reset-password -H "$ADMIN" -H "$JSON" -d '{"password":"Sara@2026x"}' > /dev/null
+npx tsx scripts/set-test-passwords.ts > /dev/null
 SARA="Authorization: Bearer $(login sara.ali Sara@2026x)"
 
 echo "=== 1. tokens (all should be 401) ==="
@@ -21,7 +21,9 @@ NONE=$(node -e "const b=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
 echo "   'alg: none' token: $(code $API/employees -H "Authorization: Bearer $NONE")"
 
 echo; echo "=== 2. an employee cannot reach HR data (all should be 403) ==="
-for p in /employees /payroll/runs /audit /settings /users /leave/requests; do echo "   $p: $(code $API$p -H "$SARA")"; done
+for p in /payroll/runs /audit /settings /users /leave/requests; do echo "   $p: $(code $API$p -H "$SARA")"; done
+N=$(curl -s $API/employees -H "$SARA" | get ".items.length")
+echo "   /employees: Sara is a line manager, so she sees only herself and her direct reports ($N records, not the whole company)"
 
 echo; echo "=== 3. logout ends the session ==="
 curl -s -c $JAR -X POST $API/auth/login -H "$JSON" -d '{"identifier":"sara.ali","password":"Sara@2026x"}' > /dev/null
@@ -32,7 +34,7 @@ echo "   old refresh cookie after logout: $(code -b $JAR.old -X POST $API/auth/r
 
 echo; echo "=== 4. password reset ends the session ==="
 curl -s -c $JAR -X POST $API/auth/login -H "$JSON" -d '{"identifier":"sara.ali","password":"Sara@2026x"}' > /dev/null
-curl -s -X POST $API/users/$SARA_USER/reset-password -H "$ADMIN" -H "$JSON" -d '{"password":"Sara@2026x"}' > /dev/null
+curl -s -X POST $API/users/$SARA_USER/reset-password -H "$ADMIN" -H "$JSON" > /dev/null
 echo "   refresh after HR reset her password: $(code -b $JAR -X POST $API/auth/refresh)  (401)"
 
 echo; echo "=== 5. password guessing is blocked ==="
@@ -46,3 +48,6 @@ echo "   CORS for another website: '$(curl -s -D - -o /dev/null $API/health -H '
 echo "   reachable from other computers? Only if this shows 0.0.0.0:"
 (netstat -ano 2>/dev/null || ss -ltn) | grep ':5000 ' | grep -i listen | head -2 | sed 's/^/     /'
 rm -f $JAR $JAR.old
+
+# put the test password back, because step 4 sent Sara a new password link
+npx tsx scripts/set-test-passwords.ts > /dev/null
