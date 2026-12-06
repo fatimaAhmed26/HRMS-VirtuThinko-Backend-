@@ -28,13 +28,13 @@ export interface ContractTerms {
 export const createContractSchema = z
   .object({
     employeeId: z.number().int().positive(),
-    contractType: z.enum(['unlimited', 'limited', 'internship']), // internship = intern stipend (basicSalary)
+    contractType: z.enum(['unlimited', 'limited', 'internship']), // internship = unpaid intern (basicSalary may be 0)
     title: z.string().trim().min(1).max(150).optional(),           // English title; defaults from the type
     employingEntity: z.string().trim().min(1).max(100).optional(), // defaults to the company name in Settings
     jobTitle: z.string().trim().max(100).optional(),
     startDate: isoDate,
     endDate: isoDate.optional(),
-    basicSalary: money.refine((v) => v > 0, 'Basic salary is required'),
+    basicSalary: money,
     housingAllowance: money.default(0),
     transportAllowance: money.default(0),
     weeklyHours: z.number().int().min(1).max(60).optional(),
@@ -45,6 +45,7 @@ export const createContractSchema = z
     documentId: z.number().int().positive().optional(), // signed contract uploaded via /api/documents
     notes: z.string().trim().max(500).optional(),
   })
+  .refine((v) => v.contractType === 'internship' || v.basicSalary > 0, { message: 'Basic salary is required', path: ['basicSalary'] })
   .refine((v) => v.contractType === 'unlimited' || v.endDate, { message: 'Limited and internship contracts need an end date', path: ['endDate'] })
   .refine((v) => !v.endDate || v.endDate > v.startDate, { message: 'End date must be after start date', path: ['endDate'] });
 
