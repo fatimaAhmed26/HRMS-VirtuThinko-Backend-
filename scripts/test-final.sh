@@ -13,10 +13,7 @@ code() { curl -s -o "$1" -w "%{http_code}" "${@:2}"; }
 
 ADMIN="Authorization: Bearer $(login $ADMIN_EMAIL $ADMIN_PASSWORD)"
 [ "$ADMIN" = "Authorization: Bearer " ] && { echo "Admin login failed - is the server running?"; exit 1; }
-for U in sara.ali:Sara@2026x omar.saleh:Omar@2026x; do
-  ID=$(curl -s "$API/users?search=${U%%:*}" -H "$ADMIN" | get ".items[0].id")
-  curl -s -X POST $API/users/$ID/reset-password -H "$ADMIN" -H "$JSON" -d "{\"password\":\"${U##*:}\"}" > /dev/null
-done
+npx tsx scripts/set-test-passwords.ts > /dev/null
 SARA="Authorization: Bearer $(login sara.ali Sara@2026x)"
 OMAR="Authorization: Bearer $(login omar.saleh Omar@2026x)"
 OMAR_EMP=$(curl -s "$API/employees?search=omar" -H "$ADMIN" | get ".items[0].id")
