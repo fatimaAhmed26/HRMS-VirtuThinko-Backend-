@@ -7,16 +7,23 @@ import { logAudit } from '../../utils/audit';
 import { getCompany } from '../../utils/settings';
 import { REPORTS, reportQuerySchema } from './report.definitions';
 import { toExcel, toPdf } from './report.render';
-import { assertCountry, entitiesOf } from '../../utils/scope';
+import { assertCountry, entitiesOf, hasWideAccess } from '../../utils/scope';
+import type { AuthUser } from '../../types/express';
 
 const router = Router();
 router.use(authenticate, requirePermission('report:view'));
+
+// Team-only users (e.g. Manager) get the totals-only reports, never lists of people
+function canRun(r: { permissions: string[] }, user: AuthUser) {
+  if (!r.permissions.every((p) => user.permissions.includes(p))) return false;
+  return hasWideAccess(user) || r.permissions.every((p) => p === 'report:view');
+}
 
 router.get('/', (req, res) => {
   const perms = req.user!.permissions;
   res.json(
     Object.entries(REPORTS)
-      .filter(([, r]) => r.permissions.every((p) => perms.includes(p)))
+      .filter(([, r]) => canRun(r, req.user!))
       .map(([key, r]) => ({ key, title: r.title, description: r.description, canExport: perms.includes('report:export') }))
   );
 });
@@ -25,7 +32,7 @@ router.get('/:name', asyncHandler(async (req, res) => {
   const def = REPORTS[String(req.params.name)];
   if (!def) throw new HttpError(404, 'Report not found');
   const perms = req.user!.permissions;
-  if (!def.permissions.every((p) => perms.includes(p))) throw new HttpError(403, 'You do not have permission for this report');
+  if (!canRun(def, req.user!)) throw new HttpError(403, 'You do not have permission for this report');
 
   const q = parse(reportQuerySchema, req.query);
       const entities = await entitiesOf(req.user!);
