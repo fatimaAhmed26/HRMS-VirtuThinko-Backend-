@@ -72,9 +72,15 @@ export async function recalculate(id: number, user: AuthUser, ip: Ip) {
   const { payslips, warnings } = await computeLines(run.period, run.entity);
 
   await prisma.$transaction(async (tx) => {
+    const { count } = await tx.payrollRun.updateMany({ where: { id, status: 'draft' }, data: { warnings: warnings as unknown as Prisma.InputJsonValue } });
+    if (count === 0) throw new HttpError(409, 'This payroll was just changed by someone else. Refresh and try again.');
+    // invoice numbers are typed by HR, not calculated, so they survive a recalculation
+    const invoices = new Map(
+      (await tx.payslip.findMany({ where: { runId: id, invoiceNumber: { not: null } }, select: { employeeId: true, invoiceNumber: true } }))
+        .map((s) => [s.employeeId, s.invoiceNumber])
+    );
     await tx.payslip.deleteMany({ where: { runId: id } });
-    await tx.payslip.createMany({ data: payslips.map((p) => ({ ...p, runId: id })) });
-    await tx.payrollRun.update({ where: { id }, data: { warnings: warnings as unknown as Prisma.InputJsonValue } });
+    await tx.payslip.createMany({ data: payslips.map((p) => ({ ...p, runId: id, invoiceNumber: invoices.get(p.employeeId) ?? p.invoiceNumber ?? null })) });
     await logAudit({ actorUserId: user.id, action: 'payroll.recalculate', entity: 'PayrollRun', entityId: id,
       changes: { employees: payslips.length }, ip }, tx);
   });
@@ -145,8 +151,11 @@ export async function transition(id: number, action: RunAction, comment: string 
     data.status = 'under_review';
   }
   if (action === 'approve') {
-    // separation of duties: whoever prepared the payroll cannot approve it
-    if (run.createdByUserId === user.id) throw new HttpError(403, 'You cannot approve a payroll you prepared');
+    // separation of duties: whoever created, recalculated or submitted this payroll cannot approve it
+    const prepared = run.createdByUserId === user.id || (await prisma.auditLog.count({
+      where: { entity: 'PayrollRun', entityId: String(id), actorUserId: user.id, action: { in: ['payroll.create', 'payroll.recalculate', 'payroll.submit'] } },
+    })) > 0;
+    if (prepared) throw new HttpError(403, 'You cannot approve a payroll you prepared');
     Object.assign(data, { status: 'approved', approvedByUserId: user.id, approvedAt: new Date() });
   }
   if (action === 'return') Object.assign(data, { status: 'draft', approvedByUserId: null, approvedAt: null });
@@ -154,7 +163,9 @@ export async function transition(id: number, action: RunAction, comment: string 
   if (action === 'pay') Object.assign(data, { status: 'paid', paidAt: new Date() });
 
   await prisma.$transaction(async (tx) => {
-    await tx.payrollRun.update({ where: { id }, data });
+    // the status in the WHERE clause stops a double click approving or paying twice
+    const { count } = await tx.payrollRun.updateMany({ where: { id, status: run.status }, data: data as Prisma.PayrollRunUpdateManyMutationInput });
+    if (count === 0) throw new HttpError(409, 'This payroll was just changed by someone else. Refresh and try again.');
     await logAudit({ actorUserId: user.id, action: `payroll.${action}`, entity: 'PayrollRun', entityId: id,
       changes: { status: { from: run.status, to: data.status as string }, comment: comment ?? null }, ip }, tx);
   });
@@ -180,13 +191,15 @@ export async function bankFile(id: number, user: AuthUser, ip: Ip) {
     orderBy: { employeeCode: 'asc' },
   });
 
-  const csv = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  // a leading = + - @ (or tab/CR) would make Excel run the cell as a formula, so it is prefixed with '
+  const quote = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const csv = (v: string) => quote(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
   const lines = ['EmployeeCode,EmployeeName,BankName,IBAN,Currency,NetAmount'];
   const missing: string[] = [];
   for (const s of slips) {
     const iban = s.employee.bankAccountNumber ? decrypt(s.employee.bankAccountNumber) : '';
     if (!iban) missing.push(s.employeeCode);
-    lines.push([s.employeeCode, s.employeeName, s.employee.bankName ?? '', iban, s.currency, s.netSalary.toFixed()].map(csv).join(','));
+    lines.push([...[s.employeeCode, s.employeeName, s.employee.bankName ?? '', iban, s.currency].map(csv), quote(s.netSalary.toFixed())].join(','));
   }
   await logAudit({ actorUserId: user.id, action: 'payroll.bank_export', entity: 'PayrollRun', entityId: id,
     changes: { employees: slips.length, missingBankDetails: missing }, ip });
