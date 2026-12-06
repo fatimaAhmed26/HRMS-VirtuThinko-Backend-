@@ -16,9 +16,24 @@ export async function entitiesOf(user: AuthUser): Promise<string[]> {
   return user.entities;
 }
 
+// Holding any of these means HR-level access to every employee in the user's entities.
+// Everyone else (e.g. Manager) only sees themselves and their direct reports.
+const WIDE_ACCESS = [
+  'employee:create', 'employee:edit', 'employee:deactivate', 'payroll:view',
+  'contract:view', 'document:view', 'leave:manage', 'request:process',
+];
+
+export function hasWideAccess(user: AuthUser): boolean {
+  return WIDE_ACCESS.some((p) => user.permissions.includes(p));
+}
+
 // Prisma filter for "employees this user may see"
 export async function employeeScope(user: AuthUser): Promise<Prisma.EmployeeWhereInput> {
-  return { country: { in: await entitiesOf(user) } };
+  const country = { in: await entitiesOf(user) };
+  if (hasWideAccess(user)) return { country };
+  if (!user.employeeId) return { country, id: -1 };
+  // AND keeps this separate from the OR that list searches add
+  return { country, AND: [{ OR: [{ id: user.employeeId }, { managerId: user.employeeId }] }] };
 }
 
 export async function assertCountry(user: AuthUser, country: string) {
@@ -31,8 +46,12 @@ export async function assertCountry(user: AuthUser, country: string) {
 // Another employee's record must be inside the user's entities
 export async function assertEmployee(user: AuthUser, employeeId: number) {
   if (employeeId === user.employeeId) return;
-  const emp = await prisma.employee.findUnique({ where: { id: employeeId }, select: { country: true } });
-  if (emp) await assertCountry(user, emp.country); // a missing employee is reported as 404 by the route itself
+  const emp = await prisma.employee.findUnique({ where: { id: employeeId }, select: { country: true, managerId: true } });
+  if (!emp) return; // a missing employee is reported as 404 by the route itself
+  await assertCountry(user, emp.country);
+  if (!hasWideAccess(user) && (!user.employeeId || emp.managerId !== user.employeeId)) {
+    throw new HttpError(403, 'You can only see your own team');
+  }
 }
 
 // For router.param('id', ...): finds whose record :id is and checks it is in scope before the route runs
