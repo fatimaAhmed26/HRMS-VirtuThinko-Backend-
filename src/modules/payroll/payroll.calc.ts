@@ -48,6 +48,7 @@ export async function calculatePayslip(employeeId: number, period: string): Prom
     },
   });
   if (!emp) return { ok: false, reason: 'Employee not found', tag: 'Not found' };
+  if (emp.employmentType === 'Intern') return { ok: false, reason: 'Interns are unpaid and are not part of payroll', tag: 'Intern' };
 
   // salary comes from the single active contract (BR-4.10)
   const contract = await prisma.contract.findFirst({
