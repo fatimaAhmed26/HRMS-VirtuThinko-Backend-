@@ -35,9 +35,15 @@ async function holidaySet(country: string, start: Date, end: Date) {
   return new Set(rows.map((h) => toDateKey(h.date)));
 }
 
+// Changes the status only if nobody changed it since we read it
+async function guardedStatus(tx: Prisma.TransactionClient, id: number, from: string, to: string) {
+  const { count } = await tx.leaveRequest.updateMany({ where: { id, status: from }, data: { status: to } });
+  if (count === 0) throw new HttpError(409, 'This request was just changed by someone else. Refresh and try again.');
+}
+
 // Days of this type already used (approved) or reserved (pending) in a year
-async function usedDays(employeeId: number, leaveTypeId: number, year: number) {
-  const rows = await prisma.leaveRequest.groupBy({
+async function usedDays(employeeId: number, leaveTypeId: number, year: number, db: Prisma.TransactionClient = prisma) {
+  const rows = await db.leaveRequest.groupBy({
     by: ['status'],
     where: { employeeId, leaveTypeId, status: { in: ACTIVE_STATUSES }, startDate: yearRange(year) },
     _sum: { days: true },
@@ -179,33 +185,39 @@ export async function createRequest(input: CreateRequestInput, user: AuthUser, i
     }
   }
 
-  // no overlapping requests
-  const overlap = await prisma.leaveRequest.findFirst({
-    where: { employeeId, status: { in: ACTIVE_STATUSES }, startDate: { lte: input.endDate }, endDate: { gte: input.startDate } },
-  });
-  if (overlap) throw new HttpError(409, `Overlaps with another leave request (#${overlap.id})`);
-
-  // balance / limit
-  let alreadyUsed = 0;
-  if (type.allowance === 'yearly') {
-    const year = input.startDate.getUTCFullYear();
-    if (input.endDate.getUTCFullYear() !== year) throw new HttpError(400, 'Split requests that cross into a new year');
-    const entitlement = yearlyEntitlement(type, emp.hireDate, input.startDate);
-    const { approved, pending } = await usedDays(employeeId, type.id, year);
-    alreadyUsed = approved + pending;
-    const remaining = entitlement - alreadyUsed;
-    if (days > remaining) throw new HttpError(400, `Not enough balance: requested ${days} days, remaining ${remaining}`);
-  } else if (days > type.days) {
-    throw new HttpError(400, `${type.name} is limited to ${type.days} days`);
+  if (type.allowance === 'yearly' && input.endDate.getUTCFullYear() !== input.startDate.getUTCFullYear()) {
+    throw new HttpError(400, 'Split requests that cross into a new year');
   }
-
-  const breakdown = payBreakdown(tiersOf(type, type.days), alreadyUsed, days);
+  if (type.allowance !== 'yearly' && days > type.days) throw new HttpError(400, `${type.name} is limited to ${type.days} days`);
 
   // approval route: direct manager (if they can log in), otherwise straight to HR
   const managerCanApprove = emp.managerId && emp.manager?.status === 'active' && emp.manager.user?.status === 'active';
   const status = managerCanApprove ? 'pending_manager' : 'pending_hr';
 
   return prisma.$transaction(async (tx) => {
+    // one request per employee at a time: a double click waits here, then sees the first request in the checks below
+    await tx.$queryRaw`SELECT employee_id FROM employees WHERE employee_id = ${employeeId} FOR UPDATE`;
+
+    if (type.oncePerEmployment) {
+      const before = await tx.leaveRequest.count({ where: { employeeId, leaveTypeId: type.id, status: { in: ACTIVE_STATUSES } } });
+      if (before > 0) throw new HttpError(400, `${type.name} can only be taken once during employment`);
+    }
+
+    const overlap = await tx.leaveRequest.findFirst({
+      where: { employeeId, status: { in: ACTIVE_STATUSES }, startDate: { lte: input.endDate }, endDate: { gte: input.startDate } },
+    });
+    if (overlap) throw new HttpError(409, `Overlaps with another leave request (#${overlap.id})`);
+
+    let alreadyUsed = 0;
+    if (type.allowance === 'yearly') {
+      const entitlement = yearlyEntitlement(type, emp.hireDate, input.startDate);
+      const { approved, pending } = await usedDays(employeeId, type.id, input.startDate.getUTCFullYear(), tx);
+      alreadyUsed = approved + pending;
+      const remaining = entitlement - alreadyUsed;
+      if (days > remaining) throw new HttpError(400, `Not enough balance: requested ${days} days, remaining ${remaining}`);
+    }
+    const breakdown = payBreakdown(tiersOf(type, type.days), alreadyUsed, days);
+
     const r = await tx.leaveRequest.create({
       data: {
         employeeId, leaveTypeId: type.id, startDate: input.startDate, endDate: input.endDate,
@@ -294,10 +306,12 @@ export async function decide(id: number, decision: 'approved' | 'rejected', comm
   const nextStatus = decision === 'rejected' ? 'rejected' : stage === 'manager' ? 'pending_hr' : 'approved';
 
   return prisma.$transaction(async (tx) => {
+    // the status in the WHERE clause stops a second click (or a second approver) acting on the same stage
+    await guardedStatus(tx, id, r.status, nextStatus);
     await tx.leaveApproval.create({
       data: { requestId: id, stage, decision, comment, approverUserId: user.id, approverName },
     });
-    const updated = await tx.leaveRequest.update({ where: { id }, data: { status: nextStatus }, include: requestInclude });
+    const updated = await tx.leaveRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     await logAudit(
       { actorUserId: user.id, action: `leave.${decision === 'approved' ? 'approve' : 'reject'}`, entity: 'LeaveRequest',
         entityId: id, changes: { stage, status: { from: r.status, to: nextStatus }, comment: comment ?? null }, ip },
@@ -316,7 +330,8 @@ export async function cancel(id: number, user: AuthUser, ip: string | null) {
   }
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.leaveRequest.update({ where: { id }, data: { status: 'cancelled' }, include: requestInclude });
+    await guardedStatus(tx, id, r.status, 'cancelled');
+    const updated = await tx.leaveRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
     await logAudit(
       { actorUserId: user.id, action: 'leave.cancel', entity: 'LeaveRequest', entityId: id,
         changes: { status: { from: r.status, to: 'cancelled' } }, ip },
