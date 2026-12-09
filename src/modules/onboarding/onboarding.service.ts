@@ -9,11 +9,12 @@ import type { AuthUser } from '../../types/express';
 const EXPIRY_MS = 14 * 86_400_000;
 const MAX_ANSWERS_BYTES = 200 * 1024;
 
-// Entity, salary, department, manager, work email and the HR block are filled in by HR, so a link never stores them
+// Entity, salary, department, manager, work email and the HR block are filled in by HR, so a link never stores them.
+// The bank details are typed by the employee, so they are kept.
 const HR_ONLY_KEYS = [
   'team', 'clientCompanyId', 'employedBy', 'clientSite', 'poNumber', 'deploymentStart', 'deploymentEnd', 'clientSupervisor',
   'departmentId', 'managerId', 'email',
-  'bankName', 'bankBranch', 'bankAccountHolder', 'bankAccountNumber', 'monthlySalary',
+  'monthlySalary',
   'verifiedAt', 'hrRemarks',
 ];
 
@@ -118,6 +119,24 @@ function cleanAnswers(raw: unknown): Prisma.InputJsonValue {
     const checklist = answers.checklist as Record<string, { na?: unknown }>;
     answers.checklist = Object.fromEntries(Object.entries(checklist).map(([k, v]) => [k, { na: v?.na === true, received: false }]));
   }
+  // The employee's bank details: all four are required, and the IBAN is stored in the same shape the form checks
+  for (const [key, label] of [['bankName', 'bank name'], ['bankBranch', 'bank branch / country'], ['bankAccountHolder', 'account holder name']] as const) {
+    if (typeof answers[key] !== 'string' || !(answers[key] as string).trim()) throw new HttpError(400, `Enter your ${label}`);
+    answers[key] = (answers[key] as string).trim();
+  }
+  const iban = typeof answers.bankAccountNumber === 'string' ? answers.bankAccountNumber.replace(/\s/g, '').toUpperCase() : '';
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban)) throw new HttpError(400, 'Enter a valid IBAN');
+  answers.bankAccountNumber = iban;
+  // The employee signs the declaration on the form itself: accepted, typed name and drawn signature are required
+  if (answers.declarationAccepted !== true) throw new HttpError(400, 'Accept the declaration before submitting');
+  if (typeof answers.declarationName !== 'string' || answers.declarationName.trim().length < 2) {
+    throw new HttpError(400, 'Type your full name in the declaration');
+  }
+  if (typeof answers.declarationSignature !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(answers.declarationSignature)) {
+    throw new HttpError(400, 'Draw your signature before submitting');
+  }
+  answers.declarationSignedAt = new Date().toISOString();
+
   const json = JSON.stringify(answers);
   if (Buffer.byteLength(json) > MAX_ANSWERS_BYTES) throw new HttpError(400, 'The form is too large');
   return answers as Prisma.InputJsonValue;
