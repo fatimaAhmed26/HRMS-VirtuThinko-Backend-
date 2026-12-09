@@ -1,8 +1,9 @@
 import { Prisma } from '@prisma/client';
+import { promises as fs } from 'fs';
 import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { logAudit } from '../../utils/audit';
-import { cleanFileName, detectFileType, saveFile } from '../../utils/fileStorage';
+import { cleanFileName, detectFileType, filePath, saveFile } from '../../utils/fileStorage';
 import { notifyUsers } from '../../utils/notify';
 import type { AuthUser } from '../../types/express';
 import type { AnnouncementInput, UpdateAnnouncementInput } from './announcement.schema';
@@ -122,6 +123,21 @@ export async function attach(id: number, file: Express.Multer.File, user: AuthUs
     where: { id }, data: { attachmentName: cleanFileName(file.originalname), attachmentStoredName: storedName, attachmentMime: type.mime },
   });
   await logAudit({ actorUserId: user.id, action: 'announcement.attach', entity: 'Announcement', entityId: id, ip });
+  return present(a);
+}
+
+// Removes the file only; the announcement text, audience and dates stay as they are
+export async function removeAttachment(id: number, user: AuthUser, ip: Ip) {
+  const before = await prisma.announcement.findUnique({ where: { id } });
+  if (!before) throw new HttpError(404, 'Announcement not found');
+  const a = await prisma.$transaction(async (tx) => {
+    const u = await tx.announcement.update({
+      where: { id }, data: { attachmentName: null, attachmentStoredName: null, attachmentMime: null },
+    });
+    await logAudit({ actorUserId: user.id, action: 'announcement.attachment_remove', entity: 'Announcement', entityId: id, ip }, tx);
+    return u;
+  });
+  if (before.attachmentStoredName) await fs.unlink(filePath(before.attachmentStoredName)).catch(() => undefined);
   return present(a);
 }
 
