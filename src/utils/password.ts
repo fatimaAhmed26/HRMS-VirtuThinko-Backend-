@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 
@@ -19,11 +18,4 @@ export function hashPassword(plain: string) {
 
 export function verifyPassword(plain: string, hash: string) {
   return bcrypt.compare(plain, hash);
-}
-
-// Random temporary password that always satisfies the policy, e.g. "Vt-4kP9xQ2mL"
-export function generateTempPassword(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const random = Array.from(crypto.randomBytes(8), (b) => chars[b % chars.length]).join('');
-  return `Vt-${random}A1`;
 }

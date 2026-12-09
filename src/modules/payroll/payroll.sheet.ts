@@ -9,9 +9,9 @@ import { decrypt } from '../../utils/crypto';
 import { getCompany } from '../../utils/settings';
 import { CURRENCY, D, periodLabel, prorationFactor, round } from './payroll.rules';
 
-export interface SheetColumn { key: string; label: string; group: 'salary' | 'addition' | 'total' | 'deduction' }
+interface SheetColumn { key: string; label: string; group: 'salary' | 'addition' | 'total' | 'deduction' }
 
-export const SHEET_COLUMNS: SheetColumn[] = [
+const SHEET_COLUMNS: SheetColumn[] = [
   { key: 'basic', label: 'Basic salary', group: 'salary' },
   { key: 'phone', label: 'Phone allowance', group: 'salary' },
   { key: 'accommodation', label: 'Accommodation allowance', group: 'salary' },

@@ -13,7 +13,7 @@ const HR_MODERATOR = 'announcement:manage';
 type PostKind = 'text' | 'quote' | 'photo' | 'video';
 
 // Works out the real type from the first bytes, so a renamed file is refused
-export function detectMedia(buffer: Buffer): { kind: 'photo' | 'video'; mime: string; ext: string } {
+function detectMedia(buffer: Buffer): { kind: 'photo' | 'video'; mime: string; ext: string } {
   const starts = (sig: number[], at = 0) => sig.every((b, i) => buffer[at + i] === b);
   if (starts([0xff, 0xd8, 0xff])) return { kind: 'photo', mime: 'image/jpeg', ext: '.jpg' };
   if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { kind: 'photo', mime: 'image/png', ext: '.png' };

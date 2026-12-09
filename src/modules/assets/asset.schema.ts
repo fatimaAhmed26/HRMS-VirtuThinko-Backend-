@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const ASSET_CATEGORIES = ['laptop', 'phone', 'monitor', 'access_card', 'car', 'other'] as const;
-export const ASSET_CONDITIONS = ['good', 'fair', 'damaged'] as const;
+const ASSET_CONDITIONS = ['good', 'fair', 'damaged'] as const;
 
 // Prefix of the auto tag printed on the item, e.g. VT-LAP-0001
 export const ASSET_PREFIX: Record<(typeof ASSET_CATEGORIES)[number], string> = {

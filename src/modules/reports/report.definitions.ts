@@ -4,7 +4,7 @@ import prisma from '../../config/prisma';
 import { HttpError } from '../../utils/httpError';
 import { balances } from '../leave/leave.service';
 
-export type Cell = string | number | null;
+type Cell =string | number | null;
 export interface ReportResult {
   title: string;
   subtitle?: string;
@@ -24,7 +24,7 @@ export const reportQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional(),
   days: z.coerce.number().int().min(0).max(365).default(60),
 });
-export type ReportQuery = z.infer<typeof reportQuerySchema>;
+type ReportQuery =z.infer<typeof reportQuerySchema>;
 
 const d = (v: Date | null | undefined) => (v ? v.toISOString().slice(0, 10) : null);
 const n = (v: Prisma.Decimal | number | null | undefined) => (v === null || v === undefined ? null : Number(v));

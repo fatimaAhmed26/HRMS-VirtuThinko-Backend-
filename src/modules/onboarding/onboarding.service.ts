@@ -22,7 +22,6 @@ const HR_ONLY_KEYS = [
 export const FILE_KEYS = [
   'passport', 'nationalId', 'permit', 'photo', 'education', 'professional', 'experience', 'police', 'iban', 'dependants', 'cv',
 ] as const;
-export type FileKey = (typeof FILE_KEYS)[number];
 
 interface StoredFile { storedName: string; name: string }
 

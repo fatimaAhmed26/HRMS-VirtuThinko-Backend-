@@ -6,7 +6,7 @@ import { contributionBase, D, dailyRate, itemCode, periodRange, prorationFactor,
 import type { ContractTerms } from '../contracts/contract.schema';
 import { getGosiEmployeeRate } from './payroll.gosi';
 
-export interface LineItem {
+interface LineItem {
   code: string;
   name: string;
   amount: string;

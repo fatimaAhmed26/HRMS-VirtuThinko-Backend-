@@ -25,10 +25,6 @@ export const statusSchema = z.object({
   status: z.enum(['active', 'inactive']),
 });
 
-export const resetPasswordSchema = z.object({
-  password: passwordSchema.optional(), // if empty, a temporary password is generated
-});
-
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
   newPassword: passwordSchema,

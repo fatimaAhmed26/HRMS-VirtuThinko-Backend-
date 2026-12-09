@@ -5,7 +5,7 @@ const money = z.coerce.number().min(0).max(1_000_000).multipleOf(0.001, 'At most
 
 // Extra components of the salary package: allowances, deductions (e.g. loan repayment) and yearly bonuses.
 // Basic salary, housing and transport are their own fields; social insurance is calculated by payroll.
-export const salaryItemSchema = z
+const salaryItemSchema = z
   .object({
     kind: z.enum(['allowance', 'deduction', 'bonus']),
     label: z.string().trim().min(1, 'Name each component').max(80),

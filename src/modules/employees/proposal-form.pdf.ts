@@ -16,7 +16,7 @@ export interface ProposalFormData {
   signatoryTitle: string;
 }
 
-export const MAJORS = ['Database', 'MIS', 'Cyber Security', 'Networking', 'Programming'];
+const MAJORS = ['Database', 'MIS', 'Cyber Security', 'Networking', 'Programming'];
 
 const STATEMENTS = [
   'The proposed title is approved for official use and may be published on the Polytechnic website',

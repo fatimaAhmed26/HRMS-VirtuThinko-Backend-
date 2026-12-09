@@ -10,8 +10,8 @@ import type { AuthUser } from '../../types/express';
 import { renderLetterPdf } from './letter.pdf';
 import { FORM_TITLES, renderSelfForm, type FormCode } from './self-form.pdf';
 
-export const LETTER_CODES = ['SALARY_CERT', 'EMPLOYMENT_CERT', 'EXPERIENCE_CERT', 'NOC'];
-export const FORM_CODES = Object.keys(FORM_TITLES) as FormCode[];
+const LETTER_CODES = ['SALARY_CERT', 'EMPLOYMENT_CERT', 'EXPERIENCE_CERT', 'NOC'];
+const FORM_CODES = Object.keys(FORM_TITLES) as FormCode[];
 
 export const selfLetterQuerySchema = z.object({
   addressedTo: z.string().trim().max(150).optional(),

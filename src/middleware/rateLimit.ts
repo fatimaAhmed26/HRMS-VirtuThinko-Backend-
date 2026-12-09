@@ -10,7 +10,7 @@ interface Options {
   failuresOnly?: boolean; // count only failed requests (401); a success clears the count
 }
 
-export function rateLimit({ windowMs, max, key, message, failuresOnly = false }: Options) {
+function rateLimit({ windowMs, max, key, message, failuresOnly = false }: Options) {
   const hits = new Map<string, { count: number; resetAt: number }>();
 
   // forget old entries every minute so memory stays small

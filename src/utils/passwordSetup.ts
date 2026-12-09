@@ -3,7 +3,7 @@
 import crypto from 'crypto';
 import { hashPassword } from './password';
 
-export const SETUP_LINK_HOURS = 48;
+const SETUP_LINK_HOURS = 48;
 
 export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');

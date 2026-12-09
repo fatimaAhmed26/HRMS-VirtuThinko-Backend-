@@ -41,7 +41,7 @@ const previousEmploymentSchema = z.object({
   refEmail: z.string().trim().toLowerCase().email('Invalid reference email').max(100).optional().nullable(),
 });
 
-export const createEmployeeSchema = z.object({
+const createEmployeeSchema = z.object({
   employeeCode: z.string().trim().max(20).optional(), // auto-generated (VT-0001) if empty
 
   // personal
