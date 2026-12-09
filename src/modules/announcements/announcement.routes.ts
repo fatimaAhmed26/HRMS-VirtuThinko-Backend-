@@ -36,6 +36,9 @@ router.delete('/:id', requirePermission('announcement:manage'), asyncHandler(asy
 router.post('/:id/attachment', requirePermission('announcement:manage'), uploadSingle, asyncHandler(async (req, res) => {
   res.json(await service.attach(idParam(req), req.file!, req.user!, ip(req)));
 }));
+router.delete('/:id/attachment', requirePermission('announcement:manage'), asyncHandler(async (req, res) => {
+  res.json(await service.removeAttachment(idParam(req), req.user!, ip(req)));
+}));
 
 // anyone it is meant for
 router.get('/:id', asyncHandler(async (req, res) => {
