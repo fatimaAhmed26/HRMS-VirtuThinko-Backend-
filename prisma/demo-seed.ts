@@ -70,11 +70,10 @@ const PEOPLE: Person[] = [
   { no: 9030, first: 'Ahmed', last: 'Jassim', dept: 'Operations', title: 'Warehouse Operator', gender: 'Male', hired: '2025-03-03', manager: 9004 },
 ];
 
-// Accounts that can log in. Their employee records use the same email.
-const LOGINS: { username: string; no: number; role: string; envEmail: string }[] = [
-  { username: 'hr.admin', no: 9001, role: 'HR Admin', envEmail: 'DEMO_HR_EMAIL' },
-  { username: 'employee.demo', no: 9012, role: 'Employee', envEmail: 'DEMO_EMPLOYEE_EMAIL' },
-];
+// Every demo employee gets a login with the same email as their employee record. Edit the emails in the users table later.
+// The HR Manager gets HR Admin, other managers get Manager, everyone else gets Employee.
+const roleFor = (p: Person) => (p.no === 9001 ? 'HR Admin' : p.manager ? 'Employee' : 'Manager');
+const usernameFor = (p: Person, email: string) => (p.no === 9001 ? 'hr.admin' : p.no === 9012 ? 'employee.demo' : email);
 
 // [employee no, leave code, start, end, days, status, reason]
 const LEAVE: [number, string, string, string, number, string, string | null][] = [
@@ -249,18 +248,15 @@ async function main() {
 
   const passwordHash = await bcrypt.hash(password, 12);
   const userId = new Map<string, number>();
-  for (const l of LOGINS) {
+  for (const p of PEOPLE) {
+    const email = emailOf(p);
+    const username = usernameFor(p, email);
     const user = await prisma.user.create({
-      data: {
-        username: l.username,
-        email: l.envEmail === 'DEMO_HR_EMAIL' ? hrEmail : employeeEmail,
-        passwordHash,
-        employeeId: empId.get(l.no)!,
-      },
+      data: { username, email, passwordHash, employeeId: empId.get(p.no)! },
     });
-    const role = await prisma.role.findUniqueOrThrow({ where: { name: l.role } });
+    const role = await prisma.role.findUniqueOrThrow({ where: { name: roleFor(p) } });
     await prisma.userRole.create({ data: { userId: user.id, roleId: role.id } });
-    userId.set(l.username, user.id);
+    userId.set(username, user.id);
   }
 
   for (const [no, type, start, end, days, status, reason] of LEAVE) {
