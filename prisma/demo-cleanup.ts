@@ -39,6 +39,7 @@ async function main() {
     const requests = await tx.leaveRequest.findMany({ where: { employeeId: { in: ids } }, select: { id: true } });
     await tx.leaveApproval.deleteMany({ where: { requestId: { in: requests.map((r) => r.id) } } });
     await tx.leaveRequest.deleteMany({ where: { employeeId: { in: ids } } });
+    await tx.contract.deleteMany({ where: { employeeId: { in: ids } } });
 
     await tx.mediaComment.deleteMany({ where: { OR: [{ employeeId: { in: ids } }, { post: { employeeId: { in: ids } } }] } });
     await tx.mediaLike.deleteMany({ where: { OR: [{ employeeId: { in: ids } }, { post: { employeeId: { in: ids } } }] } });
